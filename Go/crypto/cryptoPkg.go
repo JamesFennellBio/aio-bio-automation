@@ -4,37 +4,61 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
 	"fmt"
 	"os"
+
 	"golang.org/x/crypto/argon2"
 )
 
-func RestCryptor(phrase []byte) {
-	salt := make([]byte, 32)
-	rand.Read(salt)
-	uk := argon2.IDKey(phrase, salt, 1, 2*1024*1024, 4, 32)
-	mk := make([]byte, 32)
-	rand.Read(mk)
-	cipherBlock, err := aes.NewCipher(uk)
-	if err != nil {
-		panic(err)
+func RestEncryptor(phrase []byte) {
+
+
+	home, err := os.UserHomeDir()
+	keypath := os.JoinPath(home, ".biovault", "Mkey.dat")
+	saltpath := os.JoinPath(home, ".biovault", "Msalt.txt")
+	key, err := os.ReadFile(keypath)
+	salt, err := os.ReadFile(saltpath)
+//creating the file paths above
+	input := //input
+	prekey := sha256(input, salt)
+	userkey := argon2.IDKey(prekey, salt, 1, 2*1024*1024, 4, 32)
+
+
+//check for existing keys, if none exist create them below
+
+
+	cipherBlock, err := aes.NewCipher(userkey)
+
+	if len(salt) == 0 {
+		salt = make([]byte, 32)
+		rand.Read(salt)
+		err := os.WriteFile(saltpath, salt, 0600)
 	}
-	gcm, err := cipher.NewGCMWithRandomNonce(cipherBlock)
-	if err != nil {
-		panic(err)
-	}
-	sealed := gcm.Seal(nil, nil, mk, nil)
-	data, err := os.ReadFile(~/.biovault/disk_key.key)
-	if err != nil {
-		panic(err)
+	if len(key) == 0 {
+		mKey := make([]byte, 32)
+		rand.Read(mKey)
+		kek, err := cipher.NewGCMWithRandomNonce(cipherBlock)
+		sealedMK := gcm.seal(nil, nil, kek, nil)
+
+		err := os.WriteFile(keypath, sealedMK, 0600)
+		if err != nil {
+			return err
 		}
-	if len(data) == 0 {
-		diskKey := make([]byte, 32)
-		rand.Read(diskKey)
-		os.WriteFile("~/.biovault/disk_key.key", 
 	}
+
+
+
+	//input
+
+
 }
 
+	//uk :=
+func RestDecryptor(){
+
+}
 
 
 func main() {
