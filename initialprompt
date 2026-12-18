@@ -1,0 +1,42 @@
+Ayo Big C: I need a LIMS system coded. Working name is Q-SLIMS (Quantum-Safe Laboratory Information Management System)
+specs:
+- use Go for pc based applications a
+- use rust for microcontroller based applications
+- BubbleTea and LipGloss TUI are the packages for looks along with discretionary things you will add and NOTE IN A .TXT FILE I NEED IT
+- There are multiple legs of Q-SLIMS and they are as follows:
+    1. A serverside host-application
+    2. A rust esp-32 system for the management of bioreactors (for v1, v2 and beyone will have others but bbioreactor SCADA is the main target now)
+    3. Opnode application (opnodes are operator's computers)
+    4. Lite compilations of all of those with less graphics and very low RAM
+    5. The "Altar"'s binary (it is an airgapped esp or pi that produces the private key of the eon and splits it using SSS)
+- QSLIMS needs all opnodes and the server to agree on a Merkle Mountain Range of all hashed logs.
+- logs will be hashed both in open and cipher versions, the cipher version will be publicly broadcast
+- Key ceremonies should be called in the application "eon ceremonies" (I am trying to make this feel very dune-esque so people actually realize how important this is).
+    At these ceremonies a master key will be produced and split, them given to the users with fragment/rune (fragments are called 'runes') SHA256 fingerprints being stored publicly.
+- OTF hashing such as for the Merkle will be done using the algorithm BLAKE3, secure hashing with SHA256 and password hashing with Argon2id with HIGH parameters
+    (1-2gb RAM in non lite app, use scrypt/similar-cpu-one in the lite one)
+- Make buttons somewhere on the screen or in settings allowing the switching between modes : {Boomer mode, Guided, Normal, Proficient, "I UsE vIm bTw"} with the display and movement changing as such
+- QSLIMS should look very temple-OSish, use a parchment background with VGA blue text and harsh outlines,
+    it shouldnt look archaic or unusable but it should look old and decidedly more "coder off 2 monsters and a deadline at 2am made this" than "vibecoded"
+- use a reverse proxy that you will code or import (DO NOT MAKE PEOPLE GET MORE DEPENDENCIES THAN THEY ALREADY GONNA NEED) to allow access to the server
+- use TLS1.3
+- use UDP with heartbeat
+- configurable chaff amount where junk packets are sent encrypted exactly like instructions
+- logs are encrypted at the server with keys PK_SCI(s), PK_EON and are stored.
+- The scientist sends over a list of rules to the server which distributes them as simple switch statements to the nodes (esps)
+- Every scientist should blindly hold 20gb of the PK_EON wrapped logs so that in case of an attack the logs can be decrypted by recovering k/n shares and decrypting the keys
+- Use ML-DSA and ML-KEM or get a tls version that does, it doesnt need to use pq-ds yet but it does need to use pq-secret-sharing add mldsa and later it will be turned on, make it a config option.
+    Concatenate the shared secrets and hash the result in KDF BLAKE3
+- Highlight every unsafe block in your response
+- allow and encourage the use of passkeys and keyfiles, if the user chooses not to give them a password using CSPRG into the EFF long wordlist for 6-8 (chosen by user, min set by group (group being sysadmin)) words
+- use LUKS style encryption at rest
+- include tickers for the various things being monitored by the bioreactors and live updating graphs
+- allow the import of themes into the system (like setting colors, for the base include a fallout new vegas looking one, fallout 4, templeos (default), DOS-style, matrix green)
+- allow the opening of txt, md, csv files in the system and do normal CRUD stuff but log it into the hash chain whenver ANYTHING happens
+- even local actions should add to the MMR
+-
+
+NEW IDEA BREAK: recovery media called Haystack Drives consisting of a USB drive that includes keyslots which are encrypted with the postimage of a file in the dir, with the dir being 1,000,000+ 32B files of randomness. To decrypt someone would remember the filename and then the system would run 1000x Dal segno of Argon2id[1gb, 16iterations](needlefile||round_counter||PIN|previous_output) where PIN is an optional 3 digit code chosen by user. Whether an oracle is created is up to the user at dir creation where they can select using the in-app recorevy wizard what of these settings they want. ("NOTE: Due to the effects of bit-rot on devices it is reccomended you create an oracle (fingerprint) so recovery can be ensured to be accurate, should you choose to not include the oracle in the device you should hash the directory yourself and store the fingerprint seperately or offline"). Remember these are recovery drives and NOT passkeys so dont worry if it takes minutes-an hour for recovery to complete. The secrets are stored at the top of the drive followed by the SHA256 sum followed by the needles
+
+
+hot-reload for me for changes i want to see ts so i can instruct you on change IRT
