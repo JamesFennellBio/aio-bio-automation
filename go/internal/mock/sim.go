@@ -25,6 +25,7 @@ import (
 	"qslims/internal/files"
 	"qslims/internal/ledger"
 	"qslims/internal/rules"
+	"qslims/internal/vault"
 )
 
 const Hist = 600 // samples kept per metric
@@ -96,7 +97,7 @@ type Event struct {
 // icon ↔ ledger Kind. the Kind is what's stored; the icon is just UI.
 var kinds = map[string]string{
 	"⌨": "ui.local", "⚠": "rule.fire", "⚿": "session.open", "⚙": "rule.push",
-	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault", "§": "rule.edit",
+	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault", "§": "rule.edit", "⌂": "vault",
 }
 
 func iconFor(kind string) string {
@@ -131,10 +132,14 @@ type Sim struct {
 	signerPQ  *sig.Signer
 
 	// files
-	Files   *files.Store
-	Docs    []files.Info
-	LastOp  map[string]Event // newest ledger entry per document
-	scanned int
+	Files     files.Store
+	Vault     *vault.Vault // nil while locked
+	VaultDir  string
+	faults    map[string]bool // vault objects already reported as failing authentication
+	PlainLeft string          // where an imported plaintext copy still sits (UI warns)
+	Docs      []files.Info
+	LastOp    map[string]Event // newest ledger entry per document
+	scanned   int
 
 	t, lastRun int
 }
@@ -197,7 +202,7 @@ func New(c Config) *Sim {
 	s.AddLeaf("⚿", "session open (mock) · sealing to "+who)
 	if c.Dir != "" {
 		s.openRules(filepath.Join(c.Dir, "rules.txt"))
-		s.openFiles(filepath.Join(c.Dir, "files"))
+		s.openVault(c.Dir)
 	}
 	return s
 }

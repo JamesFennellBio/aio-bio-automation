@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -51,19 +52,32 @@ func (m *Model) editorName() string {
 type editedMsg struct {
 	name, editor string
 	before       files.Info
+	checkin      func() error
 	err          error
 }
 
+// editors that keep swap/undo/history files get told not to, when the
+// document is encrypted at rest: those files would be plaintext on disk.
+func hardenEditor(ed []string, encrypted bool) []string {
+	if !encrypted {
+		return ed
+	}
+	switch filepath.Base(ed[0]) {
+	case "vim", "nvim", "vi", "vim.basic", "gvim":
+		return append(ed, "-n", "-i", "NONE", "--cmd", "set noundofile nobackup nowritebackup")
+	case "nano":
+		return append(ed, "--nohelp", "--ignorercfiles")
+	}
+	return ed
+}
+
 func (m *Model) editFile(name string) tea.Cmd {
-	if m.Sim.Files == nil {
+	st := m.Sim.Files
+	if st == nil {
+		m.say("vault is locked: :unlock first")
 		return nil
 	}
-	p, err := m.Sim.Files.Path(name)
-	if err != nil {
-		m.say("✖ " + err.Error())
-		return nil
-	}
-	before, err := m.Sim.Files.Stat(name)
+	before, err := st.Stat(name)
 	if err != nil {
 		m.say("✖ " + err.Error())
 		return nil
@@ -73,12 +87,23 @@ func (m *Model) editFile(name string) tea.Cmd {
 		m.say("✖ no editor found: set $EDITOR")
 		return nil
 	}
+	p, checkin, err := st.Checkout(name)
+	if err != nil {
+		m.say("✖ " + err.Error())
+		return nil
+	}
 	name0 := filepath.Base(ed[0])
+	ed = hardenEditor(ed, st.Encrypted())
 	c := exec.Command(ed[0], append(ed[1:], p)...)
-	return tea.ExecProcess(c, func(err error) tea.Msg { return editedMsg{name, name0, before, err} })
+	return tea.ExecProcess(c, func(err error) tea.Msg { return editedMsg{name, name0, before, checkin, err} })
 }
 
 func (m *Model) edited(e editedMsg) {
+	if e.checkin != nil {
+		if err := e.checkin(); err != nil && e.err == nil {
+			e.err = err
+		}
+	}
 	m.Sim.FileEdited(e.name, e.before, e.editor, e.err)
 	if op, ok := m.Sim.LastOp[e.name]; ok {
 		m.say(fmt.Sprintf("%s → ledger seq %d", op.Text, op.Seq))
@@ -152,6 +177,9 @@ func (m *Model) realAction(a string) tea.Cmd {
 		m.Sim.PQ = m.pqSig
 		err := m.Sim.Push()
 		report(err, fmt.Sprintf("pushed · sha256 %.16s · %s · to %d nodes", m.Sim.Pushed.Hash, m.Sim.Pushed.Sig, len(m.Sim.Reactors)))
+	case "slot:rm":
+		n, _ := strconv.Atoi(arg)
+		report(m.Sim.RemoveSlot(n), fmt.Sprintf("⌂ keyslot %d removed and overwritten", n))
 	case "reactor:clear":
 		r := m.Sim.Reactors[m.sel]
 		if !r.Safe {
@@ -180,6 +208,8 @@ func (m *Model) confirmText() string {
 		return "Push the rulebook to every reactor?"
 	case "reactor:clear":
 		return "Clear " + arg + "'s safe state?"
+	case "slot:rm":
+		return "Remove vault keyslot " + arg + "? Its secret stops working."
 	}
 	return "Do you really want to leave Q-SLIMS?"
 }

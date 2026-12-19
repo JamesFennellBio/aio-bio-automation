@@ -1,8 +1,11 @@
 package ledger
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"qslims/internal/crypto/hybrid"
 	"qslims/internal/crypto/qhash"
 	"qslims/internal/crypto/sss"
+	"qslims/internal/flock"
 	"qslims/internal/mmr"
 )
 
@@ -213,5 +217,66 @@ func BenchmarkAppend(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		l.Append(Entry{Kind: "bench", Body: []byte("BR-01 DO 41.2")})
+	}
+}
+
+// two processes appending to one ledger interleave and corrupt it: the second Open must fail
+func TestSingleWriter(t *testing.T) {
+	k := mkKeys(t)
+	dir := t.TempDir()
+	l := open(t, dir, k)
+	if _, err := Open(dir, k.eon.Public()); !errors.Is(err, flock.ErrInUse) {
+		t.Fatalf("second Open of a live ledger: %v", err)
+	}
+	l.Close()
+	l2, err := Open(dir, k.eon.Public())
+	if err != nil {
+		t.Fatal("lock not released by Close:", err)
+	}
+	l2.Close()
+}
+
+// Salvage: keeps everything before the corruption, saves everything after, refuses nothing silently
+func TestSalvage(t *testing.T) {
+	k := mkKeys(t)
+	dir := t.TempDir()
+	l := open(t, dir, k)
+	for i := 0; i < 10; i++ {
+		l.Append(Entry{Kind: "x", Body: []byte(fmt.Sprint(i))})
+	}
+	l.Close()
+	path := filepath.Join(dir, fileName)
+	b, _ := os.ReadFile(path)
+	// smash a length field in the middle (what two interleaved writers produce)
+	l0, _ := Open(dir, k.eon.Public())
+	mid := l0.offsets[4]
+	l0.Close()
+	binary.BigEndian.PutUint32(b[mid:], 0xFFFFFFF0)
+	os.WriteFile(path, b, 0o600)
+	if _, err := Open(dir, k.eon.Public()); !errors.Is(err, ErrCorrupt) {
+		t.Fatal("Open accepted a corrupt ledger:", err)
+	}
+	s, err := Salvage(dir, k.eon.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Len() != 4 || !strings.Contains(s.Recovered(), "SALVAGED") {
+		t.Fatalf("kept %d: %s", s.Len(), s.Recovered())
+	}
+	saved, _ := filepath.Glob(path + ".corrupt-*")
+	if len(saved) != 1 {
+		t.Fatal("cut bytes not saved")
+	}
+	if c, _ := os.ReadFile(saved[0]); !bytes.Equal(c, b[mid:]) {
+		t.Fatal("saved bytes are not exactly what was cut")
+	}
+	if _, err := s.Append(Entry{Kind: "after"}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if l3, err := Open(dir, k.eon.Public()); err != nil || l3.Len() != 5 {
+		t.Fatal("salvaged ledger does not reopen cleanly:", err)
+	} else {
+		l3.Close()
 	}
 }

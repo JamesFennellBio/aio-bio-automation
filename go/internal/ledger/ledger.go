@@ -32,6 +32,7 @@ import (
 
 	"qslims/internal/crypto/hybrid"
 	"qslims/internal/crypto/qhash"
+	"qslims/internal/flock"
 	"qslims/internal/mmr"
 )
 
@@ -128,13 +129,28 @@ type Ledger struct {
 	openHashes []qhash.Sum
 	end        int64
 	recovered  string
+	salvage    bool // cut at the first corrupt record instead of refusing
 	Sync       bool // fsync every append (default true). logs are the point.
 	now        func() time.Time
 }
 
 // Open opens (or creates) the ledger in dir. recipients = PK_SCI(s) + PK_EON;
-// every new entry is sealed to all of them.
+// every new entry is sealed to all of them. one process at a time: a second
+// Open of the same ledger fails with flock.ErrInUse.
 func Open(dir string, recipients ...*hybrid.PublicKey) (*Ledger, error) {
+	return openLedger(dir, false, recipients)
+}
+
+// Salvage opens a ledger that Open refuses (ErrCorrupt), keeping every record
+// before the first bad one. the bad record and EVERYTHING after it is saved
+// byte-for-byte to ledger.qlog.corrupt-<unix> before the file is truncated:
+// nothing is deleted, but nothing after the corruption is trusted either.
+// this is an explicit operator action, never automatic.
+func Salvage(dir string, recipients ...*hybrid.PublicKey) (*Ledger, error) {
+	return openLedger(dir, true, recipients)
+}
+
+func openLedger(dir string, salvage bool, recipients []*hybrid.PublicKey) (*Ledger, error) {
 	if len(recipients) == 0 {
 		return nil, errors.New("ledger: need at least one recipient (PK_EON)")
 	}
@@ -145,7 +161,11 @@ func Open(dir string, recipients ...*hybrid.PublicKey) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &Ledger{f: f, m: mmr.New(), recipients: recipients, Sync: true, now: time.Now}
+	if err := flock.Try(f); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("ledger: %w", err)
+	}
+	l := &Ledger{f: f, m: mmr.New(), recipients: recipients, Sync: true, now: time.Now, salvage: salvage}
 	if err := l.replay(); err != nil {
 		f.Close()
 		return nil, err
@@ -184,7 +204,7 @@ func (l *Ledger) replay() error {
 			// a garbage length in the MIDDLE of the file means we can't find the
 			// next record: that's corruption, never silently delete what follows.
 			if l.size()-off-4 >= 8+32+8 {
-				return fmt.Errorf("%w: bad record length %d at offset %d", ErrCorrupt, n, off)
+				return l.corrupt(off, fmt.Sprintf("bad record length %d at offset %d", n, off))
 			}
 			return l.cutTail(off, "bad length in tail")
 		}
@@ -199,12 +219,12 @@ func (l *Ledger) replay() error {
 		if !bytes.Equal(check(seq, oh, env), rec[n-8:]) {
 			// is there more after this? then it's corruption, not a torn write
 			if _, perr := r.Peek(1); perr == nil {
-				return fmt.Errorf("%w: bad checksum at seq %d (offset %d)", ErrCorrupt, seq, off)
+				return l.corrupt(off, fmt.Sprintf("bad checksum at seq %d (offset %d)", seq, off))
 			}
 			return l.cutTail(off, "bad checksum on final record")
 		}
 		if seq != uint64(len(l.offsets)) {
-			return fmt.Errorf("%w: seq %d at position %d", ErrCorrupt, seq, len(l.offsets))
+			return l.corrupt(off, fmt.Sprintf("seq %d at position %d", seq, len(l.offsets)))
 		}
 		l.offsets = append(l.offsets, off)
 		l.openHashes = append(l.openHashes, oh)
@@ -228,15 +248,24 @@ func (l *Ledger) size() int64 {
 	return st.Size()
 }
 
+func (l *Ledger) corrupt(off int64, why string) error {
+	if !l.salvage {
+		return fmt.Errorf("%w: %s (if you accept losing everything from there on: salvage)", ErrCorrupt, why)
+	}
+	return l.cut(off, "SALVAGED: "+why, "corrupt")
+}
+
 // cutTail: the last record was only half written (crash / power loss).
 // keep the bytes for forensics, then truncate so appends continue cleanly.
-func (l *Ledger) cutTail(off int64, why string) error {
+func (l *Ledger) cutTail(off int64, why string) error { return l.cut(off, "torn tail: "+why, "torn") }
+
+func (l *Ledger) cut(off int64, why, suffix string) error {
 	sz := l.size()
 	tail := make([]byte, sz-off)
 	if _, err := l.f.ReadAt(tail, off); err != nil && err != io.EOF {
 		return err
 	}
-	name := fmt.Sprintf("%s.torn-%d", l.f.Name(), time.Now().Unix())
+	name := fmt.Sprintf("%s.%s-%d", l.f.Name(), suffix, time.Now().Unix())
 	if err := os.WriteFile(name, tail, 0o600); err != nil {
 		return fmt.Errorf("ledger: saving torn tail: %w", err)
 	}
@@ -244,7 +273,8 @@ func (l *Ledger) cutTail(off int64, why string) error {
 		return err
 	}
 	l.end = off
-	l.recovered = fmt.Sprintf("cut %d-byte torn tail at offset %d (%s), saved to %s", len(tail), off, why, filepath.Base(name))
+	l.recovered = fmt.Sprintf("cut %d bytes at offset %d (%s), kept %d entries, saved the cut bytes to %s",
+		len(tail), off, why, len(l.offsets), filepath.Base(name))
 	return nil
 }
 

@@ -5,7 +5,8 @@
 // (temp file + rename). every file carries its BLAKE3 so callers can put the
 // exact content hash in the ledger and notice edits made behind their back.
 //
-// at-rest encryption (the LUKS-style vault) is phase 2; until then Dir is plaintext.
+// two backends behind one interface: Plain (a directory, for tests/dev) and
+// Vaulted (internal/vault: LUKS-style encryption at rest; see vaulted.go).
 package files
 
 import (
@@ -40,15 +41,35 @@ type Info struct {
 	Hash qhash.Sum // BLAKE3 of the content
 }
 
-type Store struct{ Dir string }
+// Store: where documents live. names are always checked with ValidName.
+type Store interface {
+	List() ([]Info, error)
+	Stat(name string) (Info, error)
+	Read(name string) ([]byte, error)
+	Create(name string, body []byte) (Info, error)
+	Write(name string, body []byte) (Info, error)
+	Delete(name string) error
+	Rename(from, to string) error
+	// Checkout gives an editor a real file path. Checkin reads it back (storing
+	// it if changed) and cleans up. for Plain it's the file itself.
+	Checkout(name string) (path string, checkin func() error, err error)
+	Where() string
+	Encrypted() bool
+	// Faults: problems the last List found (e.g. objects failing authentication)
+	Faults() []string
+}
 
-func Open(dir string) (*Store, bool, error) {
+type Plain struct{ Dir string }
+
+var _ Store = (*Plain)(nil)
+
+func Open(dir string) (*Plain, bool, error) {
 	_, err := os.Stat(dir)
 	fresh := errors.Is(err, os.ErrNotExist)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
-	return &Store{Dir: dir}, fresh, nil
+	return &Plain{Dir: dir}, fresh, nil
 }
 
 func ValidName(name string) error {
@@ -67,14 +88,14 @@ func ValidName(name string) error {
 	return nil
 }
 
-func (s *Store) Path(name string) (string, error) {
+func (s *Plain) Path(name string) (string, error) {
 	if err := ValidName(name); err != nil {
 		return "", err
 	}
 	return filepath.Join(s.Dir, name), nil
 }
 
-func (s *Store) Stat(name string) (Info, error) {
+func (s *Plain) Stat(name string) (Info, error) {
 	p, err := s.Path(name)
 	if err != nil {
 		return Info{}, err
@@ -101,7 +122,7 @@ func read(p string) ([]byte, os.FileInfo, error) {
 	return b, fi, err
 }
 
-func (s *Store) Read(name string) ([]byte, error) {
+func (s *Plain) Read(name string) ([]byte, error) {
 	p, err := s.Path(name)
 	if err != nil {
 		return nil, err
@@ -111,7 +132,7 @@ func (s *Store) Read(name string) ([]byte, error) {
 }
 
 // List: every valid document in Dir, by name. anything else there is ignored.
-func (s *Store) List() ([]Info, error) {
+func (s *Plain) List() ([]Info, error) {
 	ents, err := os.ReadDir(s.Dir)
 	if err != nil {
 		return nil, err
@@ -129,7 +150,7 @@ func (s *Store) List() ([]Info, error) {
 	return out, nil
 }
 
-func (s *Store) write(name string, body []byte, create bool) (Info, error) {
+func (s *Plain) write(name string, body []byte, create bool) (Info, error) {
 	p, err := s.Path(name)
 	if err != nil {
 		return Info{}, err
@@ -179,10 +200,10 @@ func (s *Store) write(name string, body []byte, create bool) (Info, error) {
 	return s.Stat(name)
 }
 
-func (s *Store) Create(name string, body []byte) (Info, error) { return s.write(name, body, true) }
-func (s *Store) Write(name string, body []byte) (Info, error)  { return s.write(name, body, false) }
+func (s *Plain) Create(name string, body []byte) (Info, error) { return s.write(name, body, true) }
+func (s *Plain) Write(name string, body []byte) (Info, error)  { return s.write(name, body, false) }
 
-func (s *Store) Delete(name string) error {
+func (s *Plain) Delete(name string) error {
 	p, err := s.Path(name)
 	if err != nil {
 		return err
@@ -190,7 +211,7 @@ func (s *Store) Delete(name string) error {
 	return os.Remove(p)
 }
 
-func (s *Store) Rename(from, to string) error {
+func (s *Plain) Rename(from, to string) error {
 	pf, err := s.Path(from)
 	if err != nil {
 		return err
@@ -234,4 +255,12 @@ func Diff(prev, now []Info) []Change {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out
+}
+
+func (s *Plain) Where() string    { return s.Dir }
+func (s *Plain) Encrypted() bool  { return false }
+func (s *Plain) Faults() []string { return nil }
+func (s *Plain) Checkout(name string) (string, func() error, error) {
+	p, err := s.Path(name)
+	return p, func() error { return nil }, err
 }

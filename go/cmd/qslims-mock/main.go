@@ -2,7 +2,7 @@
 // ledger, rules (compiled, run, signed), files, and the Altar's eon manifest.
 //
 //	go run ./cmd/qslims-mock                  throwaway data dir in /tmp
-//	go run ./cmd/qslims-mock -data DIR        persistent: DIR/{ledger,files,rules.txt,eon}
+//	go run ./cmd/qslims-mock -data DIR        persistent: DIR/{ledger,vault,rules.txt,eon}
 //	go run ./cmd/qslims-mock -lite            lite rendering
 //	make dev                                  hot reload; data in go/tmp
 //
@@ -33,7 +33,15 @@ func main() {
 	state := flag.String("state", os.Getenv("QSLIMS_DEV_STATE"), "file to persist ui state across hot reloads")
 	data := flag.String("data", "", "data directory (default: next to -state, else a throwaway temp dir)")
 	manifest := flag.String("eon", "", "the eon's public manifest (default: newest DATA/eon/eon-*.public.json)")
+	salvage := flag.Bool("salvage", false, "the ledger is corrupt mid-file: keep every entry before the damage, save the rest aside, then exit")
 	flag.Parse()
+	if *salvage {
+		if err := salvageLedger(*state, *data); err != nil {
+			fmt.Fprintln(os.Stderr, "qslims-mock:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(*lite, *state, *data, *manifest); err != nil {
 		fmt.Fprintln(os.Stderr, "qslims-mock:", err)
 		os.Exit(1)
@@ -62,11 +70,44 @@ func newestManifest(dir string) (*eon.Manifest, string, error) {
 	return fs[0].m, fs[0].p, nil
 }
 
-func run(lite bool, state, data, manPath string) error {
+func dataDir(state, data string) string {
 	switch {
 	case data != "":
+		return data
 	case state != "":
-		data = filepath.Dir(state)
+		return filepath.Dir(state)
+	}
+	return ""
+}
+
+func salvageLedger(state, data string) error {
+	data = dataDir(state, data)
+	if data == "" {
+		return fmt.Errorf("-salvage needs -data DIR (or -state)")
+	}
+	dir := filepath.Join(data, "ledger")
+	keys, err := mock.LoadOrCreateDevKeys(dir)
+	if err != nil {
+		return err
+	}
+	l, err := ledger.Salvage(dir, keys.Sci.Public(), keys.Eon.Public())
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	if msg := l.Recovered(); msg != "" {
+		fmt.Println("salvaged:", msg)
+	} else {
+		fmt.Println("ledger is intact; nothing to salvage.")
+	}
+	fmt.Printf("ledger now: %d entries · root %s\n", l.Len(), l.Root().Hex())
+	return nil
+}
+
+func run(lite bool, state, data, manPath string) error {
+	data = dataDir(state, data)
+	switch {
+	case data != "":
 	default:
 		d, err := os.MkdirTemp("", "qslims-mock-")
 		if err != nil {

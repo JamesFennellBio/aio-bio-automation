@@ -30,6 +30,12 @@ GO MODULES — direct
                                                 pure Go + asm.
   everything else in go.sum is transitive.
 
+EMBEDDED DATA (vendored into the binary, not downloaded)
+  EFF large wordlist (2016)   go/internal/crypto/diceware/eff_large_wordlist.txt
+                              7776 words, CC BY 3.0 US, (c) Electronic Frontier
+                              Foundation, https://www.eff.org/dice
+                              sha256 6d557f06…43bc522, pinned by a test.
+
 GO MODULES — planned, not yet added
   [build tag fido2] github.com/keys-pub/go-libfido2
                              FIDO2 hmac-secret passkeys. needs cgo + system

@@ -5,36 +5,47 @@ import (
 
 	"qslims/internal/crypto/qhash"
 	"qslims/internal/files"
+	"qslims/internal/vault"
 )
 
 // file content up to this size is sealed INTO the ledger entry, so the ledger
 // alone can reproduce every version of every document. bigger: hash only.
 const attachMax = 64 << 10
 
-func (s *Sim) openFiles(dir string) {
-	st, fresh, err := files.Open(dir)
-	if err != nil {
-		s.Err = err
-		return
-	}
-	s.Files = st
-	if fresh {
-		for _, d := range seedDocs {
-			st.Create(d.name, []byte(d.body))
-		}
-	}
-	s.Docs, err = st.List()
-	if err != nil {
-		s.Err = err
-		return
-	}
-	// a fingerprint of the whole directory as we found it at session start
+// fingerprint of the document set as found at session start
+func (s *Sim) logDocs(where string) {
 	var all []byte
 	for _, d := range s.Docs {
 		all = append(all, d.Name...)
 		all = append(all, d.Hash[:]...)
 	}
-	s.AddLeaf("✎", fmt.Sprintf("files: %d documents in %s · blake3(dir) %s", len(s.Docs), dir, qhash.Fast(all).Hex()[:16]))
+	s.AddLeaf("✎", fmt.Sprintf("files: %d documents in %s · blake3(set) %s", len(s.Docs), where, qhash.Fast(all).Hex()[:16]))
+}
+
+func (s *Sim) refreshDocs() {
+	if s.Files == nil {
+		s.Docs = nil
+		return
+	}
+	if d, err := s.Files.List(); err == nil {
+		s.Docs = d
+	} else {
+		s.Err = err
+	}
+	s.reportFaults()
+}
+
+// reportFaults: a vault object that fails authentication is logged, once.
+func (s *Sim) reportFaults() {
+	if s.Files == nil {
+		return
+	}
+	for _, f := range s.Files.Faults() {
+		if !s.faults[f] {
+			s.faults[f] = true
+			s.AddLeaf("✖", "vault object failed authentication: "+f)
+		}
+	}
 }
 
 func short(h qhash.Sum) string { return h.Hex()[:12] }
@@ -46,14 +57,6 @@ func (s *Sim) fileLeaf(name, text string, body []byte) {
 	s.AddEntry("✎", text, body)
 	if n := len(s.Events); n > 0 && s.Err == nil {
 		s.LastOp[name] = s.Events[n-1]
-	}
-}
-
-func (s *Sim) refreshDocs() {
-	if d, err := s.Files.List(); err == nil {
-		s.Docs = d
-	} else {
-		s.Err = err
 	}
 }
 
@@ -71,6 +74,9 @@ func (s *Sim) FileCreate(name, body string) error {
 }
 
 func (s *Sim) FileDelete(name string) error {
+	if s.Files == nil {
+		return vault.ErrLocked
+	}
 	before, err := s.Files.Stat(name)
 	if err != nil {
 		return err
@@ -87,6 +93,9 @@ func (s *Sim) FileDelete(name string) error {
 }
 
 func (s *Sim) FileRename(from, to string) error {
+	if s.Files == nil {
+		return vault.ErrLocked
+	}
 	i, err := s.Files.Stat(from)
 	if err != nil {
 		return err
@@ -132,6 +141,7 @@ func (s *Sim) ScanFiles() {
 		return
 	}
 	now, err := s.Files.List()
+	s.reportFaults()
 	if err != nil {
 		return
 	}

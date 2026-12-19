@@ -474,274 +474,7 @@
 │ Done and passing. Adding a test that sends the same vim sequence in each of the 5 modes:
 │ 
 │ Now the ceremony TUI itself:
-└─
-
-┌─ PROMPT · 2026-12-18 20:25:48 · James
-│ This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.
 │ 
-│ 
-│ Summary:
-│ 1. **Primary Request and Intent**
-│ 
-│    Build Q-SLIMS from the pasted spec. Key spec points:
-│    - **Languages:** Go for PC apps (BubbleTea/LipGloss TUI); Rust for ESP32 bioreactor SCADA.
-│    - **Legs:** a server host app, opnode app, lite builds, and the airgapped **Altar** binary. The Altar generates the eon private key and splits it with SSS into "runes" whose SHA256 fingerprints are published. The key ceremony is called the "Eon Ceremony" (Dune-esque).
-│    - **Ledger:** MMR agreed by all nodes. Logs are hashed in both open and cipher form, and the cipher version is broadcast.
-│    - **Hashing:** BLAKE3 for on-the-fly hashing; SHA256 for secure hashing; Argon2id with high params (1–2 GB) for passwords, scrypt in lite.
-│    - **5 modes:** Boomer, Guided, Normal, Proficient, "I UsE vIm bTw".
-│    - **Look:** TempleOS look (parchment + VGA blue, harsh outlines, "coder at 2am" not "vibecoded"), lots of Unicode, importable themes (templeos default, DOS, Fallout NV, Fallout 4, Matrix).
-│    - **Network:** own/imported reverse proxy with minimal dependencies; TLS1.3; UDP heartbeat; configurable chaff.
-│    - **Log encryption:** logs encrypted to PK_SCI(s) + PK_EON. Each scientist blindly holds 20 GB of PK_EON-wrapped logs.
-│    - **Rules:** scientist rules are compiled into switch statements on the ESPs.
-│    - **Post-quantum:** ML-KEM required; ML-DSA as a config option. Shared secrets are concatenated and hashed with the BLAKE3 KDF.
-│    - **Unsafe code:** highlight every unsafe block in responses.
-│    - **Credentials:** passkeys/keyfiles encouraged; if no password is set, generate a CSPRNG EFF long-wordlist diceware passphrase of 6–8 words (minimum set by the sysadmin group).
-│    - **At rest:** LUKS-style encryption.
-│    - **Monitoring:** tickers and live graphs.
-│    - **Files:** txt/md/csv CRUD, with every action — local actions included — added to the MMR.
-│    - **Process:** draw the interface first; hot reload.
-│    - **Haystack recovery drives:** 1M+ 32-byte needle files; 1000× Argon2id[1 GB, t=16](needle‖round‖PIN‖prev); optional oracle (SHA256), with the bit-rot NOTE text; layout is secrets, then SHA256 sum, then needles.
-│ 
-│    **Later user directives:**
-│    - Commit via signing; the user touches their hardware key. Do NOT bypass signing.
-│    - Vault: more keyslots (decided 32).
-│    - Gold accents, more parchment, easier navigation, visible 5-stage switch (done).
-│ 
-│    **Latest request:**
-│    - Commit the design (done).
-│    - "less fake data and start to hook it up to real things".
-│    - Keep how Boomer mode looks, but make "vim kb work in all modes".
-│    - "The altar is a separate program."
-│    - Make a git-tracked txt log of the chats (prompt and response, with model, time and date). Then the user clarified: **"only this chat, include only this chat and future ones"**.
-│ 
-│ 2. **Key Technical Concepts**
-│    - **Toolchain:** Go 1.27.4 (stdlib crypto/mlkem, crypto/mldsa, TLS X25519MLKEM768). bubbletea v1.3.10, lipgloss v1.1.0, x/ansi v0.12.1, x/cellbuf v0.0.15, termenv, golang.org/x/crypto v0.59.0, golang.org/x/sys v0.50.0, lukechampine.com/blake3 v1.5.3. air 1.67.4 for hot reload.
-│    - **MMR:** post-order nodes. Domain tags: leaf 0x00, node 0x01, root 0x02 ‖ leafCount ‖ peaks.
-│    - **Hybrid KEM:** ML-KEM-768 + X25519. `key = BLAKE3-derive_key("qslims v1 hybrid-kem", ssM‖ssX, ctM, ephPub, recPub)`. Seed-derived keypairs, so PK_EON can be regrown from runes. Multi-recipient envelopes ("QENV") with the header authenticated as AAD.
-│    - **Shamir:** constant-time GF(2^8). Rune format: "QRUNE" binary plus the paper form "ᚱ1:" base32 in 5-char groups, with a commitment and a checksum.
-│    - **Signatures:** Ed25519 always, plus ML-DSA-65 when pq is on (both must verify; downgrade rejected).
-│    - **Ledger:** record file is the source of truth and the MMR is rebuilt on open. A torn tail is cut and saved to `.torn-<unix>`; mid-file corruption refuses to open. Each entry produces two leaves (open hash, cipher hash).
-│    - **TUI patterns:**
-│      - Exact-width rows; hand-rolled boxes (Heavy ╔ is gold, Light ╭ rounded navy, Thick ┏).
-│      - Segment-based header, so drawing and click zones come from the same list.
-│      - Paper-grain edges (`edgeW`; `m.w` = content width, `m.termW` = terminal width).
-│      - Never wrap already-styled strings in another Render (it causes holes in the background).
-│    - **Tty foreground:** under air the child must take the tty foreground (TIOCSPGRP), otherwise it is SIGTTOU-stopped.
-│    - **Git:** commits must be signed with the user's ED25519-SK key (user touches it). Working branch is `qslims/phase-0-ui`. Never bypass signing.
-│ 
-│ 3. **Files and Code Sections**
-│    - **Repo root**
-│      - `Makefile` — targets: dev (cd go && air), mock, mock-lite, test, vet, build, lite, clean.
-│      - `.gitignore` — bin/, go/tmp/, firmware/target/, *.vault, *.rune, haystack-*/.
-│      - `DEPENDENCIES.txt` — the required dependency notes file; updated with the direct deps (x/sys, x/crypto, blake3).
-│      - `docs/MOCKUPS.txt` — generated from the renderer. Its legend was updated for the gold theme, borders and navigation.
-│      - `docs/themes/example-solarized.json` — example importable theme.
-│      - `initialprompt` — the spec file (committed).
-│    - `go/.air.toml`
-│      - builds `./tmp/qslims-mock`; args_bin `-state ./tmp/ui-state.json`
-│      - send_interrupt, stop_on_error, silent log, clear_on_rebuild
-│    - `go/cmd/qslims-mock/main.go`
-│      - Flags: `-lite`, `-state`, `-ledger`.
-│      - `run()` picks the ledger dir: the flag value, else next to state (`tmp/ledger`), else a temp dir.
-│      - Loads DevKeys, opens the ledger, opens /dev/tty O_RDWR, defers `takeForeground(tty)()`, forces TrueColor.
-│      - Calls `ui.New(lite, state, mock.New(l, keys.Sci))`.
-│    - `go/cmd/qslims-mock/fg_unix.go` / `fg_other.go` — `takeForeground`: ignores SIGTTOU/SIGTTIN, sets TIOCSPGRP, and restores it on exit.
-│    - `go/internal/crypto/qhash/qhash.go`
-│      - `Sum`: `Fast` (BLAKE3), `Secure` (SHA256), `Fingerprint`, `Short`, `Hex`
-│      - `KDF(context, out, materials...)` — length-prefixed BLAKE3 derive_key
-│      - `KDF32`, `Wipe`
-│    - `go/internal/crypto/pw/`
-│      - `pw.go`: Params; `Full` = Argon2id 1 GiB t=4 p=4; `Lite` = scrypt LogN=17 r=8 p=1.
-│      - Functions: `Derive`, `Hash` (PHC string), `Parse`, `Verify`, `NeedsRehash`.
-│      - Cost ceilings: 4 GiB, t≤64, logN≤22.
-│      - `default_full.go` / `default_lite.go` select the build-tag `Default`.
-│    - `go/internal/crypto/sss/sss.go` — gfMul/gfInv (constant time); `Split`, `Combine`.
-│    - `go/internal/crypto/sss/rune.go` — Rune{Eon, K, N, Share, Commit, Bearer}; `Carve`, `Recover` (checks the commitment), `MarshalBinary`/`UnmarshalBinary`, `Fingerprint`, `Text`, `ParseText`.
-│    - `go/internal/crypto/hybrid/hybrid.go`
-│      - Key functions: `Generate`, `FromSeed`; methods `Public`, `Bytes`, `KeyID`; `ParsePublicKey`, `Encapsulate`, `Decapsulate`.
-│      - Envelope functions: `Seal`, `Open`, `Recipients`.
-│      - Errors: `ErrNotRecipient`, `ErrOpen`.
-│    - `go/internal/crypto/sig/sig.go` — Signer{ed, ml, PQ}; `FromSeed(seed, pq)`, `Sign(purpose, msg)`, `Verify(pub, purpose, msg, sig, requirePQ)`, `PublicKey.Bytes`, `ParsePublicKey`.
-│    - `go/internal/mmr/mmr.go`
-│      - `LeafHash`, `Size`, `LeafPos`, `New`, `FromNodes` (verifies the store)
-│      - `Append(dataHash)`, `AppendLeaf`, `Leaves`, `Nodes`, `Peaks`, `PeakHeights`, `Root`
-│      - `Prove`, `Verify(root, dataHash, Proof)`
-│      - Benchmark: about 300 ns per append.
-│    - `go/internal/ledger/ledger.go`
-│      - `Entry{Seq, Time, Origin, Actor, Kind, Body}` with a canonical binary encoding.
-│      - `Open(dir, recipients...)`, `Append` returning `Receipt`, `Root`, `Len`, `Leaves`, `PeakHeights`, `Cipher`, `Decrypt(seq, sk)` (checks the open-hash binding).
-│      - `Prove`, `Hashes(seq)`, `VerifyEntry(seq)`, `Recovered()`, `cutTail`, `Sync` (default true).
-│      - Record layout: `len u32|seq u64|open_hash[32]|envelope|check[8]`.
-│      - Append takes about 230 µs; about 1.8 KB per entry with 2 recipients.
-│    - `go/internal/mock/sim.go`
-│      - Simulated reactors on top of the REAL ledger. `New(l *ledger.Ledger, reader *hybrid.PrivateKey)`.
-│      - `AddLeaf(icon, text)` → `ledger.Append` with Kind mapped from the icon:
-│ 
-│        | Icon | Kind |
-│        |---|---|
-│        | ⌨ | ui.local |
-│        | ⚠ | rule.fire |
-│        | ⚿ | session.open |
-│        | ⚙ | rule.push |
-│        | ᚱ | eon.rune |
-│        | ✶ | eon.seal |
-│        | ✎ | file.op |
-│        | ✖ | fault |
-│ 
-│      - `loadHistory` decrypts the last 200 entries.
-│      - Methods: `Leaves()`, `Peaks()`, `PeakHeights()`, `RootHex()`.
-│      - `Event{At, Icon, Text, Seq, Leaf, OpenHash, CipherHash}`.
-│      - `FakeHash` is still used for a few cosmetic spots (fault-card root, rules table hash, haystack oracle).
-│      - The fake peer co-sign events were removed.
-│    - `go/internal/mock/devkeys.go` — `LoadOrCreateDevKeys(dir)` stores 2 × 32-byte seeds in `DEV-ONLY-INSECURE-mock-keys.bin` (mock only).
-│    - `go/internal/ui/theme.go`
-│      - Theme struct now includes Gold, PillFg and Edge.
-│      - templeos colours:
-│ 
-│        | Role | Colour |
-│        |---|---|
-│        | Bg | #F1E4C3 |
-│        | Fg | #1C2E6B |
-│        | Dim | #77705E |
-│        | Accent | #8A6508 |
-│        | Border | #24357A |
-│        | Ok | #2E6B2E |
-│        | Warn | #A8520A |
-│        | Err | #9E1F14 |
-│        | SelFg | #F6DC86 |
-│        | SelBg | #1C2E6B |
-│        | Graph | #6B3A8C |
-│        | Rune | #8A6508 |
-│        | Shadow | #D9C79D |
-│        | Gold | #B8860B |
-│        | PillFg | #1C2E6B |
-│        | Edge | #D8C496 |
-│ 
-│      - The Sty struct includes Gold, Key, Pill, Grain and Frame (Frame = gold bold).
-│      - `LoadThemes` resets Name before unmarshal.
-│    - `go/internal/ui/frame.go` — `fit`/`center`/`right`/`blank`; `Box` (Heavy uses `s.Frame`, i.e. gold); Light corners are rounded; `HJoin`, `VJoin`, `Button`, `BigButton` (selected = Heavy), `Bar`.
-│    - `go/internal/ui/graph.go` — braille `Plot`, `blockPlot` (lite), `Spark`.
-│    - `go/internal/ui/app.go`
-│      - Model fields: Sim, S, Themes, ThemeI, Mode, Tab, Lite, w/h/termW/edgeW, cursor, flash, confirm, cmdOn/cmdBuf, pendingG, palOn, chaff/dicewords/minWords/pqSig, eon/haystack state, `fileOps map[string]mock.Event`, `eonRunes []sss.Rune`.
-│      - `New(lite, statePath, sim)`; `relayout()`.
-│      - The key mapping is per mode. Pro hotkeys are d r u f l e h s; vim uses j/k/h/l/gg/G/:// etc.
-│      - Batched runes are split in Update.
-│      - Mouse: X is adjusted by `edgeW`; vim mode ignores the mouse.
-│      - Actions: `mode:N`, `tab:N`, `theme`, etc.
-│      - LEDGER Enter → `VerifyEntry`. FILES Enter → real file.open entry.
-│      - EON Enter → hands over real carved runes (throwaway secret, 3-of-5).
-│      - `runCmd` handles vim `:` commands; the palette handles commands.
-│    - `go/internal/ui/views.go`
-│      - `headerH`: Boomer 9, else 4. `footerH` = 5.
-│      - Segments: `seg{text, kind, act}`; `tabSegs`, `modeSwitch` ("① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw"), `themeSegs`, `renderSegs`, `segZones`, `zones`, `header`.
-│      - `viewKeys` per tab and `keyLine`; the Boomer hint mentions the switch.
-│      - Paper grain is added in `View`.
-│      - Views: dash, reactors, rules, files (real hashes), ledger (real; agreement shows "this node" plus offline peers, "⛓ LOCAL ONLY"), eon (real rune fingerprints), haystack, settings (each value styled once), and `plural()`.
-│    - **Tests**
-│      - `view_test.go`: `newTestModel(t, lite)` with a real ledger in a temp dir; `TestFrameIntegrity`; `TestDump` (env QSLIMS_DUMP, QSLIMS_DUMP_W/H, QSLIMS_DUMP_ANSI dir for truecolor .ans files); `TestBatchedRunesQuit`.
-│      - `click_test.go`: all click zones hit what is drawn.
-│      - `paint_test.go`: `TestNoHolesInTheParchment` across all themes × modes × tabs.
-│      - `ledger_wire_test.go`: real ledger wiring and reopen.
-│      - `theme_test.go`.
-│    - **Scratchpad** (/tmp/claude-1000/s/223522239055/scratchpad/):
-│      - `ans2png.py` — ANSI→PNG renderer using DejaVu fonts.
-│      - `shots/` — rendered screenshots.
-│      - `phase0-commit-msg.txt`, `phase1-commit-msg.txt`.
-│ 
-│ 4. **Errors and Fixes**
-│    - **cellbuf incompatible with x/ansi v0.12:** upgraded cellbuf to v0.0.15.
-│    - **`lipgloss.Color` is a type, not a function:** wrapped it in a closure.
-│    - **Theme import:** a theme file without a name inherited "templeos" — reset Name before unmarshal.
-│    - **~5s first-frame stall:** caused by bubbletea's init OSC11 query in the non-responding pty harness; not an issue in real terminals.
-│    - **":q" arriving as one KeyMsg:** split the runes.
-│    - **air child stopped (state T, SIGTTOU):** fixed with `takeForeground`.
-│    - **MMR truncation test wrong expectation** (77 leaves minus 1 node is a valid range): test fixed to use 76 leaves.
-│    - **Ledger replay could truncate valid data on a bad length mid-file:** changed to return `ErrCorrupt` unless it is the tail; the cut tail is saved to `.torn`.
-│    - **`l2.Prove` returns 3 values:** test fixed.
-│    - **Commit signing failed twice ("incorrect passphrase" — touch timeout):** retried with the user at the key.
-│    - **gofmt-aligned text made python string replacements silently miss:** the Theme fields; the Frame style was never set, so gold frames rendered unstyled/black. Fixed with the Edit tool, and the paint test was added.
-│    - **Holes in the background** (Settings values double-styled; the valve bar had a plain " " prefix): fixed.
-│    - **Click test too strict for Boomer button border rows:** adjusted.
-│    - **Pillow API:** `getmask().tobytes()` → `bytes(getmask())`.
-│ 
-│ 5. **Problem Solving**
-│    - All packages pass in normal, lite and race builds.
-│    - The Konsole window launched via `setsid -f konsole --workdir … -p TerminalColumns=140 -p TerminalRows=45 -e make dev` is running and hot-reloading.
-│    - Commits on branch `qslims/phase-0-ui`, all good signatures (G):
-│      - a74f641 — Phase 0
-│      - 07266ca — Phase 1 + ledger wiring
-│      - 6ee24a9 — UI gold theme
-│    - No Rust code yet, so no unsafe blocks (Go uses no unsafe).
-│ 
-│ 6. **All User Messages**
-│    - (pasted spec) "Ayo Big C: I need a LIMS system coded. Working name is Q-SLIMS …" — the full spec, including "DO NOT MAKE PEOPLE GET MORE DEPENDENCIES THAN THEY ALREADY GONNA NEED", "Highlight every unsafe block in your response", "NOTE IN A .TXT FILE I NEED IT", "draw out the interface for me before building anything", the Haystack idea, and "hot-reload for me for changes i want to see ts so i can instruct you on change IRT".
-│    - Clarifying answers: ESP32-C6/C3 (RISC-V); TLS1.3/TCP + sealed UDP; Drawings + live mock TUI; Keyfiles now, FIDO2 opt-in. Plan approved.
-│    - "compile and run it"
-│    - "commit it and start phase 1"
-│    - "wire the real ledger into the mock UI"
-│    - "run the commit i will touch the key"
-│    - "retry, i'm at the key"
-│    - "more keyslots, run the tui and show it to me"
-│    - "a little too archaic on the design, i want gold accents and more parchment like. make it easier to navigate and see the 5 stage switch"
-│    - "do it. next less fake data and staert to hook it up to real things. I like how boomer mode looks but i want vim kb to work in all modes. The altar is a seperate progam. Make a log of all off out chats, prompt and response with model, time, date and ion a git logged txt file."
-│    - (interrupted) "only this chat, include only this chat and future ones"
-│ 
-│ 7. **Pending Tasks**
-│    - **Chat log.** A Go dev tool (planned at `go/cmd/chatlog`) that generates a git-tracked txt (e.g. `docs/CHATLOG.txt`) from Claude Code session JSONL in `~/.claude/projects/-home-james-aio-bio-automation/`.
-│      - Include ONLY sessions starting at or after the current session start, 2026-12-18T22:23:52.718Z (session aa76764a). Exclude 65524f25 (Nov 25 neovim) and bd4e28c5 (22:23:34Z interrupted attempt).
-│      - Content: user prompts and assistant text responses, with model, date and time (local).
-│      - Exclude sidechain/meta entries, tool I/O and thinking. Include AskUserQuestion answers and plan approval as ANSWER entries if desired.
-│      - Strip `<system-reminder>` blocks and redact any email addresses.
-│      - Possibly a Stop hook (via the update-config skill) to regenerate the log each turn.
-│      - The log gets committed with signing (user touches key).
-│    - **Vim keybindings in all modes:**
-│      - hjkl, gg/G, :, / work everywhere.
-│      - Pro's h/l hotkeys conflict, so move Pro view jumps to digits 1–8 (+ palette).
-│      - Keep Boomer's look.
-│      - Mouse is still disabled only in Vim mode.
-│      - Update the hints.
-│    - **The Altar as a separate program** (`cmd/qslims-altar`):
-│      - Real ceremony: generate a seed, derive PK_EON via `hybrid.FromSeed`, carve runes, write rune files and a public manifest with fingerprints.
-│      - The opnode EON tab becomes a read-only eon status view (published fingerprints) instead of running the ceremony.
-│    - **Less fake data, hook up real things:**
-│      - real txt/md/csv file CRUD in a real directory, logged to the ledger
-│      - a real rule parser/compiler ("IF DO < 45 THEN valve.o2 += 5") executing against the simulated reactors
-│      - real persisted settings/config
-│      - reactors stay simulated until the ESP firmware exists
-│    - **Later phases:**
-│      - Phase 2: vault, with 32 keyslots
-│      - Phase 3: server, proxy, transport
-│      - Phase 6: ESP firmware
-│      - Phase 7: haystack
-│    - **Open recommendation:** batch UI ledger entries (about 1.8 KB each).
-│ 
-│ 8. **Current Work**
-│ 
-│    The design commit 6ee24a9 was done. I was implementing the chat log when the user interrupted with "only this chat, include only this chat and future ones". I then queried the session start timestamps:
-│    - 65524f25: 2026-11-25T21:54:58.203Z
-│    - aa76764a: 2026-12-18T22:23:52.718Z (the current session)
-│    - bd4e28c5: 2026-12-18T22:23:34.821Z
-│ 
-│    Prompts are user entries with `promptSource` "typed" and `origin.kind` "human" and not sidechain. Assistant entries carry `message.model` (claude-opus-5-5) and a `timestamp`.
-│ 
-│ 9. **Optional Next Step**
-│ 
-│    Write `go/cmd/chatlog` (Go, stdlib only):
-│    - Read `~/.claude/projects/-home-james-aio-bio-automation/*.jsonl` and include only sessions whose first timestamp is ≥ 2026-12-18T22:23:52.718Z (aa76764a and future sessions).
-│    - Write `docs/CHATLOG.txt` with each PROMPT/RESPONSE, local date and time, and model.
-│    - Strip system-reminders and redact emails.
-│    - Run it, then proceed to the other items in the user's request: vim keys in all modes, the separate Altar program, and real file/rule hookups.
-│    - Commit with the user touching the signing key.
-│ 
-│    The user's latest words: "Make a log of all off out chats, prompt and response with model, time, date and ion a git logged txt file." followed by "only this chat, include only this chat and future ones".
-│ 
-│ If you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: /home/james/.claude/projects/-home-james-aio-bio-automation/aa76764a-441f-4aae-8d2e-3c5513d4312b.jsonl
-│ Continue the conversation from where it left off without asking the user any further questions. Resume directly — do not acknowledge the summary, do not recap what was happening, do not preface with "I'll continue" or similar. Pick up the last task as if the break never happened.
-│ 
-│ The messages after this summary are the most recent messages from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.
-└─
-
-┌─ RESPONSE · 2026-12-18 20:28:37 · Claude (claude-opus-5-5)
 │ The full ceremony ran end to end. Now I'll check the rune files it wrote using the Altar's own verify and recover commands:
 │ 
 │ Recovery works with 3 runes and refuses 2. Next: add the Altar to the Makefile and run the full test suite.
@@ -888,4 +621,131 @@
 
 ┌─ PROMPT · 2026-12-18 20:47:40 · James
 │ yes and rerun it
+└─
+
+┌─ RESPONSE · 2026-12-18 20:47:44 · Claude (claude-opus-5-5)
+│ Everything is staged and the log has no emails. Committing now; touch the key when it blinks:
+│ 
+│ Committed as `b4ad293` and the signature checks out. Now restarting the live window:
+│ 
+│ The new window is up. The old `air` and mock processes outlived their window, so I'm cleaning them up:
+│ 
+│ The commit and the restart are both done.
+│ 
+│ - **Committed** as `b4ad293` on `qslims/phase-0-ui`, signed with your key and verified.
+│ - **Rerun:** I closed the old `make dev` window and opened a fresh one at 140×45. Its `air` and mock processes had kept running after the window closed, so I stopped them too; only the new session is running.
+│ 
+│ On first start, the new build created the real data under `go/tmp`:
+│ - **Files:** `files/` holds the 4 starter documents.
+│ - **Rules:** `rules.txt` has the default rules.
+│ - **Eon:** `eon/` is empty for now.
+│ - **Ledger:** your existing dev ledger carried over.
+│ 
+│ `go/tmp/build-errors.log` still lists failed builds from earlier hot reloads, but the current build compiled and the new window is running it.
+│ 
+│ Things to try in the window:
+│ - **F3 Rules:** `n` writes a rule and Enter pushes it. Watch BR-01's R7 count go up, and BR-03 drop into SAFE_STATE.
+│ - **F2 Reactors:** the actuator bars move as rules fire. Enter on BR-03 clears its safe state.
+│ - **F4 Files:** Enter opens the file in nvim (nano in Boomer/Guided). Save, then check F5 for the `file.edit` entry. Editing a file in `go/tmp/files` from another terminal shows up within 2 s as `file.external`.
+│ - **F6 Eon:** says "no ceremony" until you copy a manifest from `qslims-altar` into `go/tmp/eon/` and restart.
+└─
+
+┌─ PROMPT · 2026-12-18 20:49:16 · James
+│ J and K arent moving up and down iun boomer. Next make the crypto
+└─
+
+┌─ RESPONSE · 2026-12-18 20:49:20 · Claude (claude-opus-5-5)
+│ Looking into the Boomer j/k problem first:
+│ 
+│ The key routing looks right on paper, so I'll measure it. For every tab in Boomer, I'll press `j`, `k`, `↓` and `↑` and see whether the cursor and the screen change:
+│ 
+│ In tests `j` and `k` work on every tab that has a list. So the bug is somewhere the test model doesn't reach. Next I'll drive the real binary in a terminal:
+│ 
+│ The settings view does draw the cursor, so Boomer must be rendering something else for that tab:
+│ 
+│ Boomer's Reactors shows one big chart of the selected reactor, so `j`/`k` changes which reactor is charted. Settings is the odd one out. Let me diff its two frames directly:
+│ 
+│ The checks allow cheap parameters in tests, and production slots will enforce a floor. Building bottom-up, starting with diceware:
+│ 
+│ My `grep` is aliased to `ugrep` here. With a bare `-` as the pattern it waited on stdin, so the command hung. Stopping it and rerunning without that:
+│ 
+│ Confirmed: `drop-down`, `felt-tip`, `t-shirt` and `yo-yo` are in the list, so spaces it is. The diceware tests pass. Now the vault itself:
+│ 
+│ Now the attack-oriented tests: wrong secrets, a tampered header, swapped and truncated objects, the last-slot guard, filling all 32 slots, and header recovery from the backup.
+│ 
+│ Refactoring `files` into one interface with two backends, plaintext and vault:
+│ 
+│ The mock vets clean. Next is the UI side: a masked password prompt, the `:lock`/`:unlock`/`:slot` commands, a one-time reveal of generated passphrases, and a vault panel on the Files tab.
+│ 
+│ The vault wiring tests pass. Now the full matrix (normal, lite, race), plus a cleanup:
+│ 
+│ The tests are stable now: 8 runs in a row. Next, the real binary in a scratch data dir: add a diceware slot with the real 1 GiB Argon2id, lock, then unlock with that passphrase.
+│ 
+│ The dev app isn't running. `air` stopped after a failed build while I was mid-edit, and it hasn't rebuilt since. Restarting the window:
+│ 
+│ My `pkill` pattern matched my own shell command line and killed it. Retrying with exact process IDs:
+│ 
+│ `air` is up and building. Giving it a few more seconds:
+│ 
+│ Still no app process. Running the dev binary by hand with the same arguments to see why it exits:
+│ 
+│ That test checks for the words "torn tail" in the recovery message, and my rewording dropped them. I'll put the words back, then add tests for salvage and for a second open being refused:
+│ 
+│ `Unlock` swallowed the "in use" error and reported it as "wrong secret". It needs to pass that error through:
+│ 
+│ The vault tests pass. Last piece of this fix: a `-salvage` flag on the operator app, so recovering a corrupt ledger is a deliberate operator action and never automatic.
+│ 
+│ Next, the full test matrix. Then I'll restart the dev window by exact process ID:
+│ 
+│ Your documents are now encrypted on disk in a vault with 32 keyslots, so they're no longer stored as plaintext. I also found and fixed a ledger-corrupting bug along the way. Nothing is committed yet.
+│ 
+│ **J/K in Boomer:** I couldn't reproduce it. Tests move the cursor on every tab that has a list, and so does the real binary. My guess is you were in the old window, which had been running a stale build. If it still happens in the new window, tell me which screen.
+│ 
+│ **The vault**
+│ - **Keys:** one random 256-bit master key encrypts everything, and up to 32 keyslots each hold a wrapped copy. Any one slot opens the vault, and slots can be added or removed without re-encrypting anything. Everything here is symmetric 256-bit encryption, which stays safe against quantum attacks.
+│ - **Password slots** use Argon2id with 1 GiB of memory (scrypt in lite builds). A slot takes about 1.1 s on this machine and runs in the background, with a spinner showing.
+│ - **Keyfile slots** use a 64-byte random keyfile. Slot kinds for FIDO2, the haystack drive and recovery codes are reserved.
+│ - **Documents:** each one is encrypted separately, and file names are hidden on disk. Swapping, truncating, editing or replaying an encrypted file in from another vault is detected and logged as a fault.
+│ - **Header:** it's authenticated under the master key, and a backup copy is kept. If the main header is damaged, the backup opens the vault and restores it.
+│ - **Editing:** your editor gets a decrypted copy in a RAM-backed folder, which is zeroed and removed when you quit. vim/nvim are told not to write swap or undo files, since those would be plaintext on disk.
+│ 
+│ **Diceware:** passphrases come from the EFF long wordlist (7776 words), now built into the binary. The words are picked with the system's secure random generator, so each one is equally likely. They're joined with spaces, because a few EFF words contain hyphens (`drop-down`, `yo-yo`).
+│ 
+│ **Commands (they work in every mode):**
+│ - `:slot add diceware` makes a passphrase and shows it once in a "write this down" box. `:slot add password` asks for one in a masked prompt and needs it twice.
+│ - `:slot add keyfile PATH` creates a keyfile and a slot for it. `:slot rm N` removes a slot, after a confirm, and won't remove the last one.
+│ - `:lock` wipes the master key from memory. `:unlock` asks for a passphrase; `:unlock keyfile PATH` uses a keyfile.
+│ 
+│ Every slot change goes into the ledger; the secret itself never does. The Files tab lists the slots, and warns that the vault is keyfile-only until you add a passphrase. Settings now shows a real generated diceware example instead of the fixed sample.
+│ 
+│ **The ledger bug:** when I restarted your dev window earlier, the old `air` and mock processes outlived it, so two processes wrote to the same ledger at once and corrupted it partway through. The ledger was right to refuse to open, but nothing had stopped the second process. Now:
+│ - The ledger and the vault each take an exclusive lock, so a second process gets "in use" instead of corrupting data.
+│ - `qslims-mock -salvage` is an explicit recovery step for a ledger damaged partway through. It keeps everything before the damage and saves the rest byte-for-byte to a `.corrupt-…` file.
+│ 
+│ I ran it on your dev ledger. It kept 343 entries; about 120 KB after the damage point is saved beside it in `go/tmp/ledger/`.
+│ 
+│ **Proven with the real binary:**
+│ - I added a diceware slot using the full 1 GiB Argon2id, then deleted the dev keyfile so the vault started locked.
+│ - `:unlock` with only the 7 words opened it. The words never appeared on screen while typing.
+│ 
+│ **Your dev data:**
+│ - Your 4 dev documents are in the vault now.
+│ - The old plaintext folder was kept as `go/tmp/files.plaintext-imported-…`, so check it and delete it yourself.
+│ - The vault still auto-unlocks with an insecure dev keyfile next to it. That's for hot reload only and is labelled as such everywhere.
+│ 
+│ All tests pass in normal, lite and race builds. There's no Rust yet, so no `unsafe` blocks to flag.
+│ 
+│ Still to come: the server, proxy and transport crypto, which is TLS 1.3 + ML-KEM and the sealed UDP. Want me to commit this? You'll need to touch the key.
+└─
+
+┌─ PROMPT · 2026-12-18 21:08:27 · James
+│ commit and push. wrap it up for tonight and put the compacted log in a claude.md file and the uncompacted in the chat log file
+└─
+
+┌─ RESPONSE · 2026-12-18 21:08:35 · Claude (claude-opus-5-5)
+│ Checking the remote and whether the chat log picked up the compaction summary:
+│ 
+│ It's flagged `isCompactSummary`. The generator will skip those:
+│ 
+│ The chat log is now the uncompacted exchange only, with the summary gone. Next I'll write `CLAUDE.md`: the compacted record of the project plus the working rules, so future sessions start from it.
 └─

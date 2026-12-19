@@ -1,0 +1,88 @@
+# Q-SLIMS — project memory (compacted log)
+
+Quantum-Safe Laboratory Information Management System. Full spec: `initialprompt`.
+Full, uncompacted conversation: `docs/CHATLOG.txt` (regenerated after every Claude
+response by the Stop hook in `.claude/settings.json` → `go/cmd/chatlog`).
+
+## Rules James has set (follow every session)
+- **Commits are signed** with James's ED25519-SK hardware key: he touches it. Ask
+  before committing, say "touch the key", retry if the touch times out. **Never
+  bypass signing** (`--no-gpg-sign`, `-c commit.gpgsign=false`, etc.).
+- Working branch: `qslims/phase-0-ui` (main is behind). Push only when asked.
+- **Minimal dependencies.** Every dep is justified in `DEPENDENCIES.txt` — keep it current.
+- **Highlight every `unsafe` block** in responses (none yet: Go uses no `unsafe`, no Rust written).
+- Go for PC apps (BubbleTea/LipGloss), Rust for ESP32-C6/C3 firmware (RISC-V, stable + esp-hal, no espup).
+- Look: TempleOS parchment + VGA blue + **gold accents**, harsh outlines, lots of
+  Unicode, "coder at 2am" not "vibecoded". Boomer mode's look is liked: keep it.
+- **Vim keys work in every mode** (hjkl, gg/G, `:`, `/`). Pro view jumps are digits 1–8.
+- The **Altar is a separate program** (`cmd/qslims-altar`), never part of the opnode.
+- Draw/show the interface before building; James steers live via hot reload.
+- Chat log covers only this project's sessions from 2026-12-18 22:23 UTC on.
+
+## Layout
+```
+go/cmd/qslims-mock     opnode TUI: SIMULATED reactors, REAL ledger/rules/files/vault/eon
+go/cmd/qslims-altar    airgapped Eon Ceremony: ceremony | verify | recover (-ledger)
+go/cmd/chatlog         builds docs/CHATLOG.txt from ~/.claude session JSONL
+go/internal/crypto     qhash (BLAKE3 fast / SHA-256 secure / BLAKE3-KDF), pw (Argon2id 1 GiB t=4;
+                       lite: scrypt 2^17), sss (GF(2^8) Shamir + "ᚱ1:" paper runes), hybrid
+                       (ML-KEM-768+X25519 KEM, multi-recipient QENV envelopes), sig (Ed25519
+                       [+ML-DSA-65], downgrade rejected), diceware (EFF list embedded, pinned)
+go/internal/mmr        BLAKE3 MMR, post-order, proofs
+go/internal/ledger     append-only sealed records, 2 leaves/entry (open + cipher hash), flock,
+                       torn-tail auto-cut, mid-file corruption refused (explicit -salvage)
+go/internal/eon        Forge/Recover/manifest (eon-N.public.json: PK_EON + rune SHA-256s)
+go/internal/rules      DSL → 13-byte fixed-point bytecode "QRUL" table → VM (fail closed)
+go/internal/vault      LUKS-style: MK + 32 keyslots, per-object STREAM XChaCha20-Poly1305
+go/internal/files      Store interface: Plain dir | Vaulted (RAM-fs checkout for $EDITOR)
+go/internal/flock      one writer per ledger/vault
+go/internal/mock       reactor sim + glue (rulesim, filesim, vaultsim, devkeys)
+go/internal/ui         TUI: app.go (keys/actions), views*.go, vault_ui.go, actions_real.go
+go/internal/tty        /dev/tty + TIOCSPGRP foreground (needed under air)
+docs/MOCKUPS.txt       generated screen drawings · docs/themes/ example theme
+```
+Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `rules.txt`,
+`eon/` (drop the Altar's manifest here), `DEV-ONLY-INSECURE-*` keys (mock only).
+
+## Build / test / run
+- `make dev` (air hot reload, 140×45 Konsole) · `make test` · `make build` · `make lite` · `make altar-pi`
+- `cd go && go vet ./... && go test ./... && go test -tags lite ./... && go test -race ./internal/...`
+- Screenshots: `QSLIMS_DUMP=1 QSLIMS_DUMP_W=140 QSLIMS_DUMP_H=45 QSLIMS_DUMP_ANSI=<dir> go test -run TestDump ./internal/ui`,
+  then render .ans → PNG (a small PIL script; DejaVu Sans Mono).
+- Restarting the dev window: kill konsole/make/air/qslims-mock **by exact PID**
+  (a `pkill -f` pattern can match your own shell). Never leave two mocks on one data dir.
+
+## Hard-won gotchas
+- Never wrap an already-styled string in another `Render()` → holes in the parchment
+  background (`TestNoHolesInTheParchment` catches it). `fit()` an *unstyled* string = hole.
+- Rows must be exactly terminal width (`TestFrameIntegrity`); test renderer has no colour,
+  so colour-only cursors look "unchanged" in plain-text diffs — use ANSI dumps.
+- gofmt-aligned struct fields make blind string replacement silently miss: assert matches.
+- bubbletea batches fast keystrokes into one KeyMsg: split runes (done; secret prompt takes it whole).
+- `grep` is aliased to ugrep here: a bare `-` pattern waits on stdin (hangs).
+- Rules run once per 5 s control period (`mock.Period`), so every actuator change is
+  a ledger entry; clamped no-op changes don't count as fires.
+- The sim's DO wave swings ±7: tests pin readings instead of assuming R7 fires.
+- Argon2id 1 GiB slot ≈ 1.1 s here; scrypt lite ≈ 0.33 s. KDFs run off the UI thread.
+
+## Status (2026-12-18, end of day 1) — 6 signed commits on qslims/phase-0-ui
+Done: phase 0 UI + mockups + hot reload; phase 1 crypto core + ledger; gold parchment
+theme + visible 5-stage mode switch; Altar program (real ceremony, verify, recover,
+airgap refusal); vim keys everywhere; real rules (compile/VM/signed push/ledger);
+real files (CRUD, $EDITOR, content sealed into ledger); EON tab = published manifest,
+ledger sealed to its PK_EON (verified end to end with 3-of-5 runes); vault with 32
+keyslots (password/diceware/keyfile; FIDO2/haystack/recovery kinds reserved), :lock/
+:unlock/:slot; ledger/vault single-writer locks + ledger salvage.
+
+Open items:
+- J/K "not moving in Boomer": not reproducible on current build (tests + real binary
+  move the cursor); likely the stale pre-restart window. Re-check if James reports again.
+- Dev data: `go/tmp/files.plaintext-imported-*` (James to check & delete);
+  `go/tmp/ledger/ledger.qlog.corrupt-*` holds 120 KB cut by salvage (two-writer incident).
+- Next: phase 3 server + own reverse proxy (TLS 1.3 only, X25519MLKEM768), sealed UDP
+  heartbeat/telemetry with configurable chaff, app-level ML-KEM mixed with TLS exporter
+  via BLAKE3-KDF, 20 GB PK_EON-wrapped log rings per scientist, MMR co-signing by opnodes.
+- Later: ESP32-C6 Rust firmware running the QRUL table (list every `unsafe`), FIDO2
+  (build tag, cgo), haystack drives (1M needles, 1000× Argon2id 1 GiB t=16, oracle NOTE),
+  real opnode binary (prompted unlock instead of dev keyfile), batching UI ledger entries
+  (~1.8 KB each), MOCKUPS.txt refresh, Windows flock.

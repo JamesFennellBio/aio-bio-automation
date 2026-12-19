@@ -33,7 +33,7 @@ func TestRulesWiring(t *testing.T) {
 	if !logged {
 		t.Fatal("R7 fire not logged with its condition and actuator change")
 	}
-		// BR-03 lost its heartbeat 41 s ago: R9 must have put it in SAFE_STATE
+	// BR-03 lost its heartbeat 41 s ago: R9 must have put it in SAFE_STATE
 	if !br3.Safe {
 		t.Fatal("R9 did not trip BR-03 into safe state")
 	}

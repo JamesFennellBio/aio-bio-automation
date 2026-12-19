@@ -1,12 +1,16 @@
 package files
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"qslims/internal/crypto/pw"
 	"qslims/internal/crypto/qhash"
+	"qslims/internal/vault"
 )
 
 func TestCRUD(t *testing.T) {
@@ -71,5 +75,46 @@ func TestSymlinkRefused(t *testing.T) {
 	}
 	if l, _ := s.List(); len(l) != 0 {
 		t.Fatal("symlink listed")
+	}
+}
+
+func TestVaultedStore(t *testing.T) {
+	v, err := vault.Create(t.TempDir(), vault.Keyfile, "k", bytes.Repeat([]byte{9}, 64), pw.Params{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Store = &Vaulted{V: v}
+	if _, err := s.Create("notes.md", []byte("# secret notes\n")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Create("notes.md", nil); !errors.Is(err, ErrExists) {
+		t.Fatal("create clobbered")
+	}
+	if _, err := s.Create("../x.txt", nil); !errors.Is(err, ErrName) {
+		t.Fatal("bad name accepted")
+	}
+	// editor round trip through a RAM file
+	p, checkin, err := s.Checkout("notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ram, ok := RAMDir(); ok && !strings.HasPrefix(p, ram) {
+		t.Fatalf("checkout not on the RAM fs: %s", p)
+	}
+	os.WriteFile(p, []byte("# secret notes\nedited\n"), 0o600)
+	os.WriteFile(p+".swp", []byte("editor junk"), 0o600)
+	if err := checkin(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(p)); !os.IsNotExist(err) {
+		t.Fatal("plaintext checkout dir left behind")
+	}
+	b, _ := s.Read("notes.md")
+	if string(b) != "# secret notes\nedited\n" {
+		t.Fatalf("checkin lost the edit: %q", b)
+	}
+	l, _ := s.List()
+	if len(l) != 1 || l[0].Kind != "md" || l[0].Hash != qhash.Fast(b) {
+		t.Fatalf("%+v", l)
 	}
 }

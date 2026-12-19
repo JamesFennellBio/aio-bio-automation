@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"qslims/internal/crypto/diceware"
 	"qslims/internal/mock"
 )
 
@@ -287,8 +288,14 @@ func (m *Model) status() string {
 
 func (m *Model) hint() string {
 	s := m.S
+	if m.secret != nil {
+		return m.secretLine()
+	}
 	if m.cmdOn {
 		return s.Base.Render(":"+strings.TrimPrefix(m.cmdBuf, ":")) + s.Sel.Render(" ")
+	}
+	if m.busy != "" {
+		return s.Warn.Render(" "+[]string{"◐", "◓", "◑", "◒"}[m.tick%4]+" ") + s.Bold.Render(m.busy+"…") + s.Dim.Render("  (1 GiB of RAM on purpose)")
 	}
 	if m.flash != "" && time.Since(m.flashT) < 4*time.Second {
 		return s.Acc.Render(" » ") + s.Bold.Render(m.flash)
@@ -424,6 +431,10 @@ func (m *Model) View() string {
 	}
 	if m.palOn {
 		body = s.overlay(body, m.paletteBox(), (m.w-50)/2, 1)
+	}
+	if m.reveal != "" && m.busy == "" {
+		box := m.revealBox(m.w)
+		body = s.overlay(body, box, (m.w-W(box[0]))/2, max(0, bh/2-6))
 	}
 	all := VJoin(m.header(), body, m.footer())
 	if m.edgeW > 0 {
@@ -1008,11 +1019,14 @@ func (m *Model) viewSettings(w, h int) Lines {
 			body = append(body, s.Base.Render(lbl)+s.Base.Render(" ")+vals[i](s.Base))
 		}
 	}
-	sample := []string{"ravioli", "unbolted", "crisping", "tadpole", "overreach", "gauze", "stinger", "mammal"}
+	if m.diceEx == "" || m.diceExN != m.dicewords {
+		m.diceEx, _ = diceware.Generate(m.dicewords, m.minWords)
+		m.diceExN = m.dicewords
+	}
 	body = append(body, "",
-		s.Dim.Render(" no password? fine. here's a CSPRNG one (EFF long list, 12.9 bits/word):"),
-		s.Bold.Render("   "+strings.Join(sample[:m.dicewords], "-")),
-		s.Dim.Render(fmt.Sprintf("   ≈ %.0f bits", 12.925*float64(m.dicewords))), "",
+		s.Dim.Render(" no password? fine. CSPRNG diceware, EFF long list (12.9 bits/word):"),
+		s.Bold.Render("   "+m.diceEx),
+		s.Dim.Render(fmt.Sprintf("   ≈ %.0f bits · example only, never stored · :slot add diceware", diceware.Bits(m.dicewords))), "",
 		s.Dim.Render(" ⚿ keyfiles + FIDO2 passkeys are ENCOURAGED. passwords are the fallback."),
 		s.Dim.Render(" pw hash: Argon2id m=1 GiB t=4 p=4   (lite: scrypt N=2¹⁷ r=8)"))
 	left := s.Box(Heavy, s.Bold.Render("SETTINGS"), s.Dim.Render("←→ change"), body, lw, h)

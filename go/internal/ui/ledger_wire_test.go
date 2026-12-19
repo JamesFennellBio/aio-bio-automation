@@ -46,8 +46,8 @@ func TestRealLedgerWiring(t *testing.T) {
 	key(m, "f4")
 	key(m, ":new lab-notes.md")
 	key(m, "enter")
-	if _, err := os.Stat(filepath.Join(dir, "files", "lab-notes.md")); err != nil {
-		t.Fatal(":new did not create the file:", err)
+	if _, err := m.Sim.Files.Read("lab-notes.md"); err != nil {
+		t.Fatal(":new did not create the document:", err)
 	}
 	op, ok := m.Sim.LastOp["lab-notes.md"]
 	if !ok || !strings.Contains(op.Text, "file.create lab-notes.md") {
@@ -56,10 +56,14 @@ func TestRealLedgerWiring(t *testing.T) {
 	if l.Leaves() != 2*l.Len() || l.Len()-start != 3 { // view + :cmd + file.create
 		t.Fatalf("entries %d leaves %d", l.Len()-start, l.Leaves())
 	}
-	// the editor ran and the scientist wrote something
+	// the editor ran on the decrypted RAM copy and the scientist wrote something
 	before, _ := m.Sim.Files.Stat("lab-notes.md")
-	os.WriteFile(filepath.Join(dir, "files", "lab-notes.md"), []byte("# lab notes\nBR-01 looked hungry at 02:00\n"), 0o600)
-	m.Update(editedMsg{name: "lab-notes.md", editor: "true", before: before})
+	p, checkin, err := m.Sim.Files.Checkout("lab-notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(p, []byte("# lab notes\nBR-01 looked hungry at 02:00\n"), 0o600)
+	m.Update(editedMsg{name: "lab-notes.md", editor: "true", before: before, checkin: checkin})
 	op = m.Sim.LastOp["lab-notes.md"]
 	if !strings.Contains(op.Text, "file.edit lab-notes.md") {
 		t.Fatalf("edit not logged: %q", op.Text)
@@ -76,14 +80,15 @@ func TestRealLedgerWiring(t *testing.T) {
 	if !strings.Contains(m.View(), op.CipherHash.Hex()[:40]) {
 		t.Fatal("FILES view does not display the real cipher hash of the last op")
 	}
-	// somebody edits a file behind Q-SLIMS's back: caught on the next scan
-	os.WriteFile(filepath.Join(dir, "files", "notes.txt"), []byte("sneaky\n"), 0o600)
-	for i := 0; i < 8; i++ {
-		m.Update(tickMsg{})
-	}
-	if op := m.Sim.LastOp["notes.txt"]; !strings.Contains(op.Text, "changed outside Q-SLIMS") {
-		t.Fatalf("external edit not caught: %q", op.Text)
-	}
+	// nothing the scientist wrote is on disk in the clear, anywhere in the data dir
+	filepath.Walk(dir, func(p string, fi os.FileInfo, _ error) error {
+		if fi != nil && fi.Mode().IsRegular() {
+			if b, _ := os.ReadFile(p); strings.Contains(string(b), "looked hungry") || strings.Contains(string(b), "Fed-batch") {
+				t.Errorf("plaintext on disk: %s", p)
+			}
+		}
+		return nil
+	})
 	// delete: confirm dialog, then gone from disk, last content still in the ledger
 	for i, d := range m.Sim.Docs {
 		if d.Name == "lab-notes.md" {
@@ -95,8 +100,28 @@ func TestRealLedgerWiring(t *testing.T) {
 		t.Fatal("no confirm dialog for delete")
 	}
 	key(m, "y")
-	if _, err := os.Stat(filepath.Join(dir, "files", "lab-notes.md")); !os.IsNotExist(err) {
-		t.Fatal("file not deleted")
+	if _, err := m.Sim.Files.Read("lab-notes.md"); err == nil {
+		t.Fatal("document not deleted")
+	}
+	// somebody tampers with an encrypted document: caught on the next scan, logged once
+	objs, _ := filepath.Glob(filepath.Join(dir, "vault", "objects", "*.qe"))
+	b, _ := os.ReadFile(objs[0])
+	b[len(b)-3] ^= 1
+	os.WriteFile(objs[0], b, 0o600)
+	for i := 0; i < 16; i++ {
+		m.Update(tickMsg{})
+	}
+	faults := 0
+	for _, e := range m.Sim.Events {
+		if e.Icon == "✖" && strings.Contains(e.Text, "failed authentication") {
+			faults++
+		}
+	}
+	if faults != 1 {
+		t.Fatalf("tampered object: %d fault entries, want exactly 1", faults)
+	}
+	if !strings.Contains(m.View(), "✖ ") {
+		t.Fatal("tampered object not shown in the FILES view")
 	}
 	// LEDGER: enter = real inclusion proof of the selected leaf
 	key(m, "f5")
@@ -131,7 +156,7 @@ func TestRealLedgerWiring(t *testing.T) {
 	if l2.Root() == root {
 		t.Fatal("root should have moved")
 	}
-	if len(m2.Sim.Docs) != 4 { // seeded 4, +1 created, -1 deleted; not re-seeded
+	if len(m2.Sim.Docs) != 3 { // seeded 4, +1 created, -1 deleted, 1 tampered (reported, not listed)
 		t.Fatalf("restart re-seeded or lost files: %d", len(m2.Sim.Docs))
 	}
 }

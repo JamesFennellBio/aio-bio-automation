@@ -3,6 +3,7 @@ package ui
 import (
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -176,7 +177,7 @@ func (m *Model) viewFiles(w, h int) Lines {
 	lw := max(36, w*32/100)
 	var list Lines
 	if m.Sim.Files == nil {
-		return s.Box(Heavy, s.Bold.Render("FILES"), "", Lines{s.Err.Render(" no file store")}, w, h)
+		return s.Box(Heavy, s.Bold.Render("FILES"), s.Err.Render("locked"), append(Lines{""}, m.vaultPanel(w)...), w, h)
 	}
 	for i, f := range m.Sim.Docs {
 		ic := map[string]string{"csv": "▦", "md": "¶", "txt": "≡"}[f.Kind]
@@ -197,14 +198,13 @@ func (m *Model) viewFiles(w, h int) Lines {
 	}
 	list = append(list, "", s.Key.Render(" ⏎/e")+s.Base.Render(" edit in "+m.editorName()),
 		s.Key.Render(" n")+s.Base.Render(" new  ")+s.Key.Render("r")+s.Base.Render(" rename  ")+s.Key.Render("D")+s.Base.Render(" delete"),
-		"", s.Dim.Render(" every op → ledger, content sealed in"),
-		s.Dim.Render(" edits made outside Q-SLIMS are caught"), s.Dim.Render(" too (dir rescanned every 2 s)"),
-		"", s.Warn.Render(" ⚠ vault is phase 2: dir is plaintext"))
+		"", s.Dim.Render(" every op → ledger, content sealed in"), "")
+	list = append(list, m.vaultPanel(lw)...)
 	left := s.Box(Heavy, s.Bold.Render("FILES"), s.Dim.Render(fmt.Sprint(len(m.Sim.Docs))), list, lw, h)
 
 	f, ok := m.selDoc()
 	if !ok {
-		return s.HJoin(left, s.Box(Light, "", "", Lines{"", s.Dim.Render("  " + m.Sim.Files.Dir)}, w-lw, h))
+		return s.HJoin(left, s.Box(Light, "", "", Lines{"", s.Dim.Render("  " + m.Sim.Files.Where())}, w-lw, h))
 	}
 	src := m.docLines(f)
 	var body Lines
@@ -303,8 +303,8 @@ func (m *Model) viewEon(w, h int) Lines {
 }
 
 func (m *Model) eonDir() string {
-	if m.Sim.Files != nil {
-		return strings.TrimSuffix(m.Sim.Files.Dir, "files") + "eon"
+	if m.Sim.VaultDir != "" {
+		return filepath.Join(filepath.Dir(m.Sim.VaultDir), "eon")
 	}
 	return "<data>/eon"
 }

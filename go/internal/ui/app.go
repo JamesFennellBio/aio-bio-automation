@@ -95,6 +95,11 @@ type Model struct {
 	hsProg           float64
 
 	docCache map[string]docPrev // rendered previews, keyed by content hash
+	secret   *secretPrompt      // masked passphrase entry
+	reveal   string             // a generated passphrase, shown once
+	busy     string             // a KDF is running in the background
+	diceEx   string             // settings: example passphrase (never stored)
+	diceExN  int
 }
 
 type tickMsg time.Time
@@ -181,9 +186,15 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case editedMsg:
 		m.edited(msg)
 		return m, nil
+	case slotDoneMsg, unlockMsg:
+		m.vaultMsg(msg)
+		return m, nil
 	case tea.MouseMsg:
 		return m, m.mouse(msg)
 	case tea.KeyMsg:
+		if m.secret != nil { // whole message, unsplit: pasted passphrases arrive intact
+			return m, m.secretKey(msg)
+		}
 		// bubbletea v1 batches runes that arrive together (fast typing, paste,
 		// laggy ssh) into ONE KeyMsg like ":q". our keymaps are per-key, so split.
 		keys := []string{msg.String()}
@@ -228,6 +239,13 @@ func (m *Model) setTheme(i int) {
 func (m *Model) key(k string) tea.Cmd {
 	if k == "ctrl+c" {
 		return tea.Quit
+	}
+	if m.reveal != "" && m.busy == "" {
+		if k == "enter" {
+			m.reveal = "" // strings can't be wiped in Go; dropping the only reference is the best we get
+			m.say("good. keep it somewhere that isn't this computer.")
+		}
+		return nil
 	}
 	if m.cmdOn {
 		return m.cmdKey(k)
@@ -341,7 +359,7 @@ func (m *Model) do(a string) tea.Cmd {
 		m.cmdOn, m.cmdBuf = true, ""
 	case a == "search":
 		m.cmdOn, m.cmdBuf = true, "/"
-	case strings.HasPrefix(a, "file:"), strings.HasPrefix(a, "rule:"), strings.HasPrefix(a, "reactor:"):
+	case strings.HasPrefix(a, "file:"), strings.HasPrefix(a, "rule:"), strings.HasPrefix(a, "reactor:"), strings.HasPrefix(a, "slot:"):
 		return m.realAction(a)
 	default:
 		return m.tabAction(a)
@@ -554,6 +572,9 @@ func (m *Model) runCmd(c string) tea.Cmd {
 	}
 	m.leaf("cmd :" + c)
 	if cmd, ok := m.realCmd(f, c); ok {
+		return cmd
+	}
+	if cmd, ok := m.vaultCmd(f); ok {
 		return cmd
 	}
 	switch f[0] {

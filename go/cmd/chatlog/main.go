@@ -5,6 +5,9 @@
 // answers to Claude's questions and plan approvals ARE kept, because they're
 // decisions.
 //
+// uncompacted: the full exchange, never the context-compaction summaries
+// (those are condensed into CLAUDE.md instead).
+//
 // scope: only sessions that STARTED at or after the Q-SLIMS kickoff session
 // (see since). earlier sessions in this directory aren't part of the log.
 //
@@ -36,6 +39,7 @@ type record struct {
 	Timestamp   time.Time       `json:"timestamp"`
 	IsSidechain bool            `json:"isSidechain"`
 	IsMeta      bool            `json:"isMeta"`
+	IsSummary   bool            `json:"isCompactSummary"` // context compaction: goes to CLAUDE.md, not here
 	SessionID   string          `json:"sessionId"`
 	Message     json.RawMessage `json:"message"`
 }
@@ -124,7 +128,7 @@ func readSession(path string) ([]entry, time.Time, error) {
 		if start.IsZero() {
 			start = r.Timestamp
 		}
-		if r.IsSidechain || r.IsMeta || (r.Type != "user" && r.Type != "assistant") {
+		if r.IsSidechain || r.IsMeta || r.IsSummary || (r.Type != "user" && r.Type != "assistant") {
 			continue
 		}
 		var m message
