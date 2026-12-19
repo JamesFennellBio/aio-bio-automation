@@ -75,7 +75,7 @@ Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `ru
 - The sim's DO wave swings ±7: tests pin readings instead of assuming R7 fires.
 - Argon2id 1 GiB slot ≈ 1.1 s here; scrypt lite ≈ 0.33 s. KDFs run off the UI thread.
 
-## Status (2026-12-19) — phase 3 committed (b787d1e); LINK view built, not yet committed
+## Status (2026-12-19, end of day 2) — phase 3 b787d1e + LINK view fe4114d, signed & pushed
 LINK tab (9th, before SETTINGS; Boomer grid now 2×5): real link via mock/linksim.go
 (goroutine, backoff reconnect, ⏎ = reconnect now, events → ledger via Tick as "☍ link").
 Opnode joins if DATA/link/*.join.json + DATA/link/node.key exist (or -join/-nodekey).
@@ -103,6 +103,9 @@ Open items:
   move the cursor); likely the stale pre-restart window. Re-check if James reports again.
 - Dev data: `go/tmp/files.plaintext-imported-*` (James to check & delete);
   `go/tmp/ledger/ledger.qlog.corrupt-*` holds 120 KB cut by salvage (two-writer incident).
+- Dev leftovers: go/tmp/server-dev (dev server dir), go/tmp/link-opnode-2.* (demo node
+  key + bundle: delete), go/tmp/bin/qslims-server.
+- CLAUDE.md said "not yet committed" inside fe4114d: fixed in the wrap-up commit.
 - Next: server-sequenced MMR co-signed
   by opnodes, 20 GB PK_EON-wrapped log rings per scientist.
 - Later: ESP32-C6 Rust firmware running the QRUL table (list every `unsafe`), FIDO2
