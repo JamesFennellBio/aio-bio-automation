@@ -787,3 +787,105 @@
 ┌─ PROMPT · 2026-12-18 20:30:47 · James
 │ commit it i am at the key
 └─
+
+┌─ RESPONSE · 2026-12-18 20:30:51 · Claude (claude-opus-5-5)
+│ Everything is staged and the log has no email addresses (the grep found none, hence exit 1). Committing — touch the key when it blinks:
+│ 
+│ It's committed as `868034f` on `qslims/phase-0-ui`, and your key's signature checks out. The commit includes the separate Altar program, vim keys in every mode, the chat log, and the hook that keeps it current. Before committing I checked the log for email addresses and there were none.
+│ 
+│ The log is rewritten after each of my replies, so `docs/CHATLOG.txt` will show as modified again after this one. It gets picked up whenever you next commit.
+│ 
+│ Next I'll make the EON tab a read-only view of the published manifest. Then I'll add real txt/md/csv file editing and real rules running against the simulated reactors, both logged to the ledger.
+└─
+
+┌─ PROMPT · 2026-12-18 20:31:09 · James
+│ do it, hook up the files and rules
+└─
+
+┌─ PROMPT · 2026-12-18 20:31:18 · James
+│ [Request interrupted by user]
+└─
+
+┌─ PROMPT · 2026-12-18 20:31:38 · James
+│ continue
+└─
+
+┌─ RESPONSE · 2026-12-18 20:32:37 · Claude (claude-opus-5-5)
+│ The plan is set. Next I'll read the remaining wiring: the command line, the confirm prompt, the tick loop and the EON view.
+│ 
+│ Now I'll write the rules engine as its own package. The ESP firmware will mirror the same bytecode.
+│ 
+│ The rules engine passes its tests. Next is the file store:
+│ 
+│ The file store passes too. Now the Sim backend: it gets rules, files and the eon manifest.
+│ 
+│ Now I'll rewrite `sim.go`, splitting it into reactors/ledger (`sim.go`), rules (`rulesim.go`) and files (`filesim.go`):
+│ 
+│ The mock package vets clean. Next I'll add signers to the dev keys and restructure `main.go` around one data directory:
+│ 
+│ Nothing has changed since the commit; the warning was only a stale read. Writing it now:
+│ 
+│ Now the UI. Here are the spots that still reference the old fake data:
+│ 
+│ I have the full picture now. The new rules, files and EON views go in their own file, and the old fake-data sections in `views.go` get removed.
+│ 
+│ The views are swapped in. Next is `app.go`: the actions, the editor hand-off, the commands, and the confirm prompts.
+│ 
+│ Everything builds. Now I'll update the tests:
+│ 
+│ Next I'll rewrite the ledger wiring test around real files and rules:
+│ 
+│ Every wiring test passes. The one failure left is a background hole in the FILES list, at the row where I wrapped `fit()` output in a second style. Let me check how `fit` pads:
+│ 
+│ I passed an unstyled string into `fit`, so it came back only partly styled. Fixing that:
+│ 
+│ This test is flaky: R7 sometimes hasn't fired after 4 ticks. Debugging it:
+│ 
+│ The rule logic is fine; my test assumption was wrong. The sim's slow sine wave swings DO by ±7, so BR-01 isn't always under 45 at boot. I'll pin the reading in the test:
+│ 
+│ Everything passes: 5 repeated runs, the lite build and the race detector. Now I'll render the new screens and look at them:
+│ 
+│ The test itself was now wrong: the valve was already at 100%, so the second R7 is a no-op. The test now expects exactly that:
+│ 
+│ Every test passes in both builds. Last check, end to end: the operator app seals entries to a real Altar manifest, then the Altar regrows PK_EON from 3 runes and decrypts those entries.
+│ 
+│ Entry #14 still shows `()` because it was sealed before the fix. Ledger entries are immutable, so it stays that way. A test assertion covers new entries:
+│ 
+│ Files and rules are now real, and the EON tab shows what the Altar actually published. Everything passes in the normal, lite and race builds. In a full end-to-end run, the operator app sealed its entries to a real Altar manifest, and `qslims-altar recover` decrypted them with 3 of the 5 runes. Nothing is committed yet.
+│ 
+│ **Rules**
+│ - You write rules with `:rule R12 IF pH > 7.5 THEN pump.base = 0`, or with `n` (new), `e` (edit) and `D` (retire) on the Rules tab.
+│ - Typos are refused with a reason, and the line is handed back so you can fix it.
+│ - Rules are compiled into the same 13-byte instructions the ESP firmware will run. The right-hand pane shows the real switch statement and the selected rule's bytes. Anything a node doesn't recognise puts it into SAFE_STATE.
+│ - Edits only save a draft to `rules.txt`; the screen says "DRAFT ≠ NODES" until you press Enter to push. A push signs the table with Ed25519, or with Ed25519 + ML-DSA-65 when the PQ setting is on. The exact table and signature go into the ledger.
+│ - The simulated reactors now run whatever was last pushed, every 5 s:
+│   - BR-01's low oxygen triggers R7, which opens the O₂ valve.
+│   - BR-03's lost heartbeat triggers R9, which puts it in SAFE_STATE.
+│   - Pressing Enter on the Reactors tab clears a safe state.
+│   - The new actuator bars on the Reactors tab show heater, base pump, O₂ valve and stirrer speed.
+│ 
+│ **Files**
+│ - There's a real folder of txt/md/csv documents, seeded with 4 examples. Enter or `e` opens the selected file in `$EDITOR`; if that isn't set, Boomer and Guided default to nano, the other modes to nvim.
+│ - `n` or `:new name.md` creates a file, `r` renames and `D` deletes.
+│ - Every action goes into the ledger with the file's BLAKE3 hash. Created, edited and deleted content up to 64 KiB is sealed into the entry, so deleting a file never deletes its history.
+│ - The folder is rescanned every 2 s, so edits made outside Q-SLIMS get logged too.
+│ - Files are still stored unencrypted on disk; that's the Phase 2 vault.
+│ 
+│ **EON tab** is read-only now.
+│ - It shows the published manifest: the eon key's ID, the threshold, and each rune's fingerprint. Enter re-checks the manifest.
+│ - Once a manifest is copied into the data folder's `eon/` directory, every new ledger entry is sealed to that eon key.
+│ - With no manifest, it warns that a dev key is in use and shows the Altar commands for holding the ceremony.
+│ 
+│ **Fixed along the way**
+│ - The VM was running rules every 250 ms but only logging every 5 s, so most actuator changes never reached the ledger. It now runs once per 5 s and logs every change.
+│ - A rule that changes nothing, such as a valve already at 100%, is no longer counted as firing.
+│ - The default R2 was set to freeze protection (`T < 15`), because the old version fought BR-04's 30 °C setpoint forever.
+│ 
+│ The operator app now takes `-data DIR` instead of `-ledger`; under `make dev` it uses `go/tmp`, so your existing dev ledger carries over. One entry in that test run (#14) still shows `()` where the rule's condition should be. It was written before I fixed that bug, and entries can't be rewritten; new entries show the condition.
+│ 
+│ Your running `make dev` window should pick all this up. Want me to commit? You'll need to touch the key.
+└─
+
+┌─ PROMPT · 2026-12-18 20:47:40 · James
+│ yes and rerun it
+└─

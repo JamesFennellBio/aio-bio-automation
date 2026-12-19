@@ -179,6 +179,9 @@ func (m *Model) header() Lines {
 	title := s.Gold.Render("✦ ") + s.Acc.Render("Q-SLIMS") + s.Gold.Render(" ✦")
 	clock := time.Now().Format("2006-01-02 15:04:05")
 	eon := fmt.Sprintf("EON %s ☾ %q", roman(m.Sim.Eon), m.Sim.EonName)
+	if m.Sim.Manifest == nil {
+		eon = "EON ☾ dev key · no ceremony"
+	}
 	rt := s.Rune.Render(eon) + s.Bord.Render(" · ") + s.Base.Render(clock)
 	th := m.renderSegs(m.themeSegs())
 	modeRow := m.renderSegs(m.modeSwitch(in))
@@ -312,11 +315,11 @@ func (m *Model) hint() string {
 // per-view keys: what you can do RIGHT HERE. shown first, in gold.
 var viewKeys = [][][2]string{
 	TDash:     {{"↑↓", "reactor"}, {"←→", "metric"}, {"⏎", "open reactor"}},
-	TReactors: {{"↑↓", "reactor"}, {"←→", "metric"}},
-	TRules:    {{"↑↓", "rule"}, {"⏎", "push to nodes"}},
-	TFiles:    {{"↑↓", "file"}, {"⏎", "open (sealed to ledger)"}},
+	TReactors: {{"↑↓", "reactor"}, {"←→", "metric"}, {"⏎", "clear safe state"}},
+	TRules:    {{"↑↓", "rule"}, {"⏎", "push"}, {"n", "new"}, {"e", "edit"}, {"D", "retire"}},
+	TFiles:    {{"↑↓", "file"}, {"⏎/e", "edit"}, {"n", "new"}, {"r", "rename"}, {"D", "delete"}},
 	TLedger:   {{"↑↓", "leaf"}, {"⏎", "prove inclusion"}},
-	TEon:      {{"⏎", "hand over rune"}},
+	TEon:      {{"⏎", "re-check manifest"}},
 	THaystack: {{"↑↓", "option"}, {"␣", "toggle"}, {"⏎", "next"}, {"⌫", "back"}},
 	TSettings: {{"↑↓", "setting"}, {"←→", "change"}},
 }
@@ -346,13 +349,13 @@ func (m *Model) guide() string {
 	case TReactors:
 		return "↑/↓ picks a reactor. Each box is one sensor. A ╌╌ line is its alarm limit. F3 shows the rules that react to it."
 	case TRules:
-		return "Rules run ON the reactor (ESP32) as a switch. Enter pushes the selected rule, signed, to all nodes."
+		return "Rules run ON the reactor as a switch. n writes a new rule, e edits one. Edits are a draft until Enter pushes them, signed, to every node."
 	case TFiles:
-		return "Enter opens a file. Every open/edit/save/delete becomes two ledger leaves (open + cipher hash)."
+		return "Enter opens the file in your editor. Save and quit to come back. Every change is sealed into the ledger, content and all."
 	case TLedger:
 		return "This is the mountain range. Every opnode must compute the same root. ✓ means they agree."
 	case TEon:
-		return "The Eon Ceremony cannot be rushed. Read each step aloud. Press Enter only when a rune is physically handed over."
+		return "The Eon Ceremony is held on the airgapped Altar (qslims-altar), never here. This page shows what it published."
 	case THaystack:
 		return "Space toggles an option, Enter goes forward, Backspace goes back. Take your time: this is your last resort."
 	case TSettings:
@@ -414,7 +417,7 @@ func (m *Model) View() string {
 	body = s.pad(body, m.w, bh)
 	if m.confirm != "" {
 		dlg := s.Box(Thick, s.Warn.Render(" ARE YOU SURE? "), "", Lines{
-			"", s.center(s.Bold.Render("Do you really want to leave Q-SLIMS?"), 46), "",
+			"", s.center(s.Bold.Render(s.fit(m.confirmText(), 44)), 46), "",
 			s.center(s.Button(" Y = YES ", true)+s.blank(4)+s.Button(" N = NO ", false), 46), "",
 		}, 48, 7)
 		body = s.overlay(body, dlg, (m.w-48)/2, bh/2-4)
@@ -694,7 +697,7 @@ func (m *Model) viewReactors(w, h int) Lines {
 		r := m.Sim.Reactors[m.sel]
 		return m.plotBox(r, m.metric, w, h)
 	}
-	lw := 26
+	lw := 30
 	var list Lines
 	for i, r := range m.Sim.Reactors {
 		g := map[mock.State]string{mock.Running: "●", mock.Idle: "◐", mock.Fault: "✖"}[r.State]
@@ -706,8 +709,9 @@ func (m *Model) viewReactors(w, h int) Lines {
 		}
 	}
 	r := m.Sim.Reactors[m.sel]
-	list = append(list, "", s.Dim.Render(" O₂ valve"), s.Base.Render(" ")+s.Bar(r.O2Valve/100, lw-9)+s.Base.Render(fmt.Sprintf(" %3.0f%%", r.O2Valve)),
-		"", s.Dim.Render(" firmware  qslims-node 0.1"), s.Dim.Render(" chip      ESP32-C6"), s.Dim.Render(" rules     table v17 ✓sig"))
+	list = append(list, "")
+	list = append(list, m.actuatorLines(r, lw)...)
+	list = append(list, "", s.Dim.Render(" chip      ESP32-C6 (sim)"), s.Dim.Render(fmt.Sprintf(" rules     %.8s %s", m.Sim.Pushed.Hash, m.Sim.Pushed.Sig)))
 	left := s.Box(Heavy, s.Bold.Render("NODES"), "", list, lw, h)
 	rw := w - lw
 	cols := 2
@@ -737,142 +741,6 @@ func (m *Model) viewReactors(w, h int) Lines {
 		grid = append(grid, s.HJoin(row...)...)
 	}
 	return s.HJoin(left, grid)
-}
-
-// ── RULES ───────────────────────────────────────────────────────────────────
-
-func (m *Model) viewRules(w, h int) Lines {
-	s := m.S
-	lw := w * 45 / 100
-	var list Lines
-	for i, r := range m.Sim.Rules {
-		txt := fmt.Sprintf(" %-3s %s", r.ID, r.Src)
-		fired := s.Dim.Render(fmt.Sprintf("↯%d ", r.Fired))
-		if i == m.cursor {
-			list = append(list, s.Sel.Render(s.fit(txt, lw-2-W(fired)))+fired)
-		} else {
-			list = append(list, s.fit(s.Base.Render(txt), lw-2-W(fired))+fired)
-		}
-	}
-	list = append(list, "", s.Dim.Render(" ✎ new rule: IF <sensor> <op> <value> THEN <actuator> <op> <n>"),
-		s.Dim.Render(" scientists submit → server compiles → nodes run a switch"))
-	left := s.Box(Heavy, s.Bold.Render("RULEBOOK"), s.Dim.Render("table v17"), list, lw, h)
-
-	sel := m.Sim.Rules[min(m.cursor, len(m.Sim.Rules)-1)]
-	sig := s.Ok.Render("Ed25519 ✓")
-	if m.pqSig {
-		sig = s.Ok.Render("ML-DSA-65 ✓")
-	}
-	code := Lines{
-		s.Dim.Render("// firmware/rules-vm · what BR-01..04 actually execute"),
-		s.Acc.Render("match") + s.Base.Render(" op {"),
-	}
-	for _, r := range m.Sim.Rules {
-		line := "    " + strings.Replace(strings.TrimPrefix(r.Compiled, "case "), ":", " =>", 1) + ","
-		if r.ID == sel.ID {
-			code = append(code, s.Sel.Render(line))
-		} else {
-			code = append(code, s.Base.Render(line))
-		}
-	}
-	code = append(code, s.Base.Render("    _ => safe_state(),  ")+s.Dim.Render("// unknown op = fail closed"), s.Base.Render("}"), "",
-		s.Dim.Render("signature  ")+sig, s.Dim.Render("table hash ")+s.Base.Render(mock.FakeHash("rules17")[:32]+"…"),
-		s.Dim.Render("pushed via  ")+s.Base.Render("UDP sealed · chaff-padded to 512 B"), "",
-		s.Button(" ⏎ PUSH TO NODES ", false)+s.blank(2)+s.Button(" ✎ EDIT ", false)+s.blank(2)+s.Button(" ✖ RETIRE ", false))
-	right := s.Box(Light, s.Bold.Render("COMPILED → SWITCH"), s.Dim.Render(sel.ID), code, w-lw, h)
-	return s.HJoin(left, right)
-}
-
-// ── FILES ───────────────────────────────────────────────────────────────────
-
-type mfile struct {
-	name, kind string
-	size       string
-	body       []string
-}
-
-var mockFiles = []mfile{
-	{"run_014.csv", "csv", "4.1K", []string{
-		"time,reactor,T_C,pH,DO_pct,OD600",
-		"00:00,BR-01,37.0,7.01,62.1,0.21",
-		"01:00,BR-01,37.1,7.02,58.4,0.44",
-		"02:00,BR-01,37.1,7.00,51.0,0.89",
-		"03:00,BR-01,37.2,6.98,44.2,1.31",
-		"04:00,BR-01,37.1,7.02,47.9,1.80",
-	}},
-	{"protocol_ecoli_fedbatch.md", "md", "2.7K", []string{
-		"# Fed-batch E. coli — SOP 7",
-		"## Inoculation",
-		"- Pre-warm media to **37 °C**",
-		"- Inoculate at OD₆₀₀ = 0.05",
-		"## Feeding",
-		"- Start glucose feed when DO spikes > 80 %",
-		"> R7 handles O₂ automatically. Do not override without a witness.",
-	}},
-	{"notes_dec18.txt", "txt", "0.6K", []string{
-		"BR-03 dropped heartbeat at 02:13. checked cable. not the cable.",
-		"replaced psu on BR-03. waiting on vendor for spare C6 board.",
-		"reminder: eon V ceremony scheduled, 3 of 5 witnesses confirmed.",
-	}},
-	{"calibration_ph.csv", "csv", "1.2K", []string{
-		"probe,buffer,read,offset",
-		"BR-01,7.00,7.03,-0.03",
-		"BR-02,7.00,6.98,+0.02",
-		"BR-04,4.01,4.05,-0.04",
-	}},
-}
-
-func (m *Model) viewFiles(w, h int) Lines {
-	s := m.S
-	lw := max(34, w*32/100)
-	var list Lines
-	for i, f := range mockFiles {
-		ic := map[string]string{"csv": "▦", "md": "¶", "txt": "≡"}[f.kind]
-		txt := fmt.Sprintf(" %s %-26s %5s", ic, f.name, f.size)
-		if i == m.cursor {
-			list = append(list, s.Sel.Render(s.fit(txt, lw-2)))
-		} else {
-			list = append(list, s.Base.Render(txt))
-		}
-	}
-	list = append(list, "", s.Dim.Render(" ⏎ open  n new  r rename  D delete"), s.Dim.Render(" every action → ledger △ (open+cipher)"),
-		"", s.Dim.Render(" vault: LUKS-style · slot 0 keyfile ✓"), s.Dim.Render("        slot 1 diceware ✓ slot 2 haystack ✓"))
-	left := s.Box(Heavy, s.Bold.Render("FILES"), s.Dim.Render("~/vault/run_014"), list, lw, h)
-
-	f := mockFiles[min(m.cursor, len(mockFiles)-1)]
-	var body Lines
-	switch f.kind {
-	case "csv":
-		body = m.csvTable(f.body)
-	case "md":
-		for _, l := range f.body {
-			switch {
-			case strings.HasPrefix(l, "# "):
-				body = append(body, s.Acc.Render("█ "+strings.ToUpper(l[2:])), s.Bord.Render(strings.Repeat("▀", W(l)+2)))
-			case strings.HasPrefix(l, "## "):
-				body = append(body, "", s.Bold.Render("▌"+l[3:]))
-			case strings.HasPrefix(l, "- "):
-				body = append(body, s.Base.Render("  • "+strings.ReplaceAll(l[2:], "**", "")))
-			case strings.HasPrefix(l, "> "):
-				body = append(body, s.Warn.Render("  ┃ ")+s.Dim.Render(l[2:]))
-			default:
-				body = append(body, s.Base.Render(l))
-			}
-		}
-	default:
-		for i, l := range f.body {
-			body = append(body, s.Dim.Render(fmt.Sprintf("%3d ", i+1))+s.Base.Render(l))
-		}
-	}
-	if op, ok := m.fileOps[f.name]; ok {
-		body = append(body, "", s.Dim.Render(fmt.Sprintf("last op: seq %d · leaves #%d+#%d", op.Seq, op.Leaf-1, op.Leaf)),
-			s.Dim.Render("blake3(open)   ")+s.Base.Render(op.OpenHash.Hex()[:40]+"…"),
-			s.Dim.Render("blake3(cipher) ")+s.Base.Render(op.CipherHash.Hex()[:40]+"…  ")+s.Dim.Render("broadcast: phase 3"))
-	} else {
-		body = append(body, "", s.Dim.Render("not opened this session · ⏎ to open (seals a real ledger entry)"))
-	}
-	right := s.Box(Light, s.Bold.Render(f.name), s.Dim.Render(f.kind+" · ro"), body, w-lw, h)
-	return s.HJoin(left, right)
 }
 
 func (m *Model) csvTable(rows []string) Lines {
@@ -995,83 +863,6 @@ func (m *Model) viewLedger(w, h int) Lines {
 	}
 	leaves := s.Box(Light, s.Bold.Render("LEAVES"), s.Dim.Render("⌨ = local action"), lv, w-aw, h-mh)
 	return VJoin(top, s.HJoin(agree, leaves))
-}
-
-// ── EON CEREMONY ────────────────────────────────────────────────────────────
-
-var bearers = []string{"Dr. Kynes", "Dr. Yueh", "Dr. Fenring", "Dr. Hawat", "Dr. Idaho"}
-
-func (m *Model) viewEon(w, h int) Lines {
-	s := m.S
-	bw := min(w-4, 92)
-	quote := "\"The key that is born tonight will outlive the hands that hold its runes.\""
-	qr := []rune(quote)
-	shown := string(qr[:min(len(qr), m.eonChars)])
-	cursor := ""
-	if m.eonChars < len(qr) && m.tick%2 == 0 {
-		cursor = "█"
-	}
-	steps := []string{
-		"Witnesses assembled",
-		"Entropy gathered (hw RNG ⊕ dice ⊕ OS)",
-		"PK_EON forged (ML-KEM-768 + X25519)",
-		"Runes carved (Shamir GF(2⁸))",
-		"Fingerprints published to ledger",
-		"Private key destroyed (memory zeroed, verified)",
-	}
-	res := []string{"5/5", "512 bits", "", fmt.Sprintf("%d/5", m.eonRune), "", ""}
-	num := []string{"①", "②", "③", "④", "⑤", "⑥"}
-	in := bw - 2
-	body := Lines{"", s.center(s.Rune.Render(shown)+s.Rune.Render(cursor), in), "",
-		s.center(s.Bold.Render(fmt.Sprintf("EON %s", roman(m.Sim.Eon+1)))+s.Base.Render("  ·  threshold ⟨ 3 of 5 ⟩  ·  Altar: altar-pi-01 ")+s.Ok.Render("(AIRGAPPED ✓ no NIC ✓)"), in), ""}
-	for i, st := range steps {
-		mark := s.Dim.Render("·")
-		switch {
-		case i < m.eonStep:
-			mark = s.Ok.Render("✓ " + res[i])
-		case i == m.eonStep:
-			sp := []string{"◐", "◓", "◑", "◒"}[m.tick%4]
-			mark = s.Warn.Render(sp + " " + res[i])
-		}
-		lbl := fmt.Sprintf("   %s %s ", num[i], st)
-		dots := strings.Repeat(".", max(2, in-W(lbl)-16))
-		body = append(body, s.Base.Render(lbl)+s.Dim.Render(dots)+s.Base.Render(" ")+mark)
-		if i == 3 && m.eonStep >= 3 {
-			for r := 0; r < 5; r++ {
-				fp := mock.FakeHash(fmt.Sprintf("rune%d", r))
-				if r < len(m.eonRunes) {
-					fp = m.eonRunes[r].Fingerprint()
-				}
-				line := s.Rune.Render(fmt.Sprintf("        ᚱ rune %d", r+1)) + s.Base.Render(fmt.Sprintf(" → %-12s sha256 %s…%s   ", bearers[r], fp[:4], fp[60:]))
-				switch {
-				case r < m.eonRune:
-					line += s.Ok.Render("✓ sealed")
-				case r == m.eonRune:
-					line += s.Bar(float64(m.tick%10)/10, 10) + s.Warn.Render(" carving…")
-				default:
-					line += s.Dim.Render("waiting")
-				}
-				body = append(body, line)
-			}
-		}
-	}
-	body = append(body, "")
-	var call Lines
-	switch {
-	case m.eonStep == 3:
-		call = s.Box(Thick, "", "", Lines{s.center(s.Warn.Render(fmt.Sprintf("⚠ HAND RUNE %d TO ITS BEARER", m.eonRune+1)), 32), s.center(s.Base.Render("[ ENTER ] when received"), 32)}, 34, 4)
-	case m.eonStep >= 6:
-		call = s.Box(Thick, "", "", Lines{s.center(s.Rune.Render("✶ THE EON IS SEALED ✶"), 32), s.center(s.Dim.Render("[ ENTER ] begin again (mock)"), 32)}, 34, 4)
-	}
-	for _, l := range call {
-		body = append(body, s.center(l, in))
-	}
-	box := s.Box(Thick, s.Rune.Render(" ✶ THE EON CEREMONY ✶ "), "", body, bw, min(h, len(body)+2))
-	var out Lines
-	for _, l := range box {
-		out = append(out, s.center(l, w))
-	}
-	return out
 }
 
 // ── HAYSTACK ────────────────────────────────────────────────────────────────

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"strings"
 
 	"qslims/internal/crypto/sss"
 	"qslims/internal/eon"
@@ -86,8 +87,12 @@ func recoverCmd(args []string) error {
 			continue
 		}
 		opened++
+		line, attach, _ := strings.Cut(string(e.Body), "\n")
+		if attach != "" {
+			line += fmt.Sprintf("  [+%d B sealed]", len(attach)-1)
+		}
 		fmt.Printf("  #%-6d %s  %-12s %-10s %-14s %s\n", seq, e.Time.Local().Format("2006-01-02 15:04:05"),
-			e.Origin, e.Actor, e.Kind, e.Body)
+			e.Origin, e.Actor, e.Kind, line)
 	}
 	fmt.Printf("\n%d/%d shown entries decrypted with PK_EON.\n", opened, n-from)
 	return nil

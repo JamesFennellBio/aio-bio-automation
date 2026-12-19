@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,7 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"qslims/internal/crypto/sss"
+	"qslims/internal/eon"
 	"qslims/internal/mock"
 )
 
@@ -90,15 +89,12 @@ type Model struct {
 	chaff, dicewords, minWords int
 	pqSig                      bool
 
-	// eon
-	eonStep, eonChars, eonRune int
 	// haystack
 	hsStep, hsNeedle int
 	hsPin, hsOracle  bool
 	hsProg           float64
 
-	fileOps  map[string]mock.Event // last real ledger entry per file
-	eonRunes []sss.Rune            // real runes carved from a throwaway demo secret
+	docCache map[string]docPrev // rendered previews, keyed by content hash
 }
 
 type tickMsg time.Time
@@ -116,7 +112,7 @@ type persisted struct {
 func New(lite bool, statePath string, sim *mock.Sim) *Model {
 	th, errs := LoadThemes()
 	m := &Model{
-		Sim: sim, Themes: th, fileOps: map[string]mock.Event{}, Mode: Normal, Lite: lite, statePath: statePath,
+		Sim: sim, Themes: th, docCache: map[string]docPrev{}, Mode: Normal, Lite: lite, statePath: statePath,
 		chaff: 30, dicewords: 7, minWords: 6, hsNeedle: 2, hsPin: true, hsOracle: true,
 		metric: 2,
 	}
@@ -179,9 +175,12 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.Sim.Err = nil
 		}
 		m.Sim.Chaff = m.chaff
-		m.eonTick()
+		m.Sim.PQ = m.pqSig
 		m.hsTick()
 		return m, doTick()
+	case editedMsg:
+		m.edited(msg)
+		return m, nil
 	case tea.MouseMsg:
 		return m, m.mouse(msg)
 	case tea.KeyMsg:
@@ -295,6 +294,9 @@ func (m *Model) key(k string) tea.Cmd {
 	if v, ok := vimKeys[k]; ok {
 		a = v
 	}
+	if a == "" {
+		a = tabKeys[m.Tab][k]
+	}
 	// digits jump straight to a view in every mode except vim (there they'd be counts)
 	if n, err := strconv.Atoi(k); err == nil && n >= 1 && n <= nTabs && m.Mode != Vim {
 		a = "tab:" + k
@@ -339,14 +341,16 @@ func (m *Model) do(a string) tea.Cmd {
 		m.cmdOn, m.cmdBuf = true, ""
 	case a == "search":
 		m.cmdOn, m.cmdBuf = true, "/"
+	case strings.HasPrefix(a, "file:"), strings.HasPrefix(a, "rule:"), strings.HasPrefix(a, "reactor:"):
+		return m.realAction(a)
 	default:
-		m.tabAction(a)
+		return m.tabAction(a)
 	}
 	return nil
 }
 
 // per-tab handling of up/down/left/right/enter/toggle/back/first/last
-func (m *Model) tabAction(a string) {
+func (m *Model) tabAction(a string) tea.Cmd {
 	n := m.listLen()
 	switch a {
 	case "up":
@@ -368,28 +372,23 @@ func (m *Model) tabAction(a string) {
 		} else if a == "enter" && m.Tab == TDash {
 			m.setTab(TReactors)
 			m.cursor = m.sel
+		} else if a == "enter" && m.Tab == TReactors {
+			return m.realAction("reactor:clear")
 		}
 	case TFiles:
 		if a == "enter" {
-			f := mockFiles[m.cursor].name
-			m.Sim.AddLeaf("✎", "file.open "+f)
-			if n := len(m.Sim.Events); n > 0 && m.Sim.Err == nil {
-				m.fileOps[f] = m.Sim.Events[n-1]
-				m.say(fmt.Sprintf("opened %s → sealed as seq %d, leaves #%d+#%d", f, m.Sim.Events[n-1].Seq, m.Sim.Leaves()-1, m.Sim.Leaves()))
-			}
+			return m.realAction("file:edit")
 		}
 	case TRules:
 		if a == "enter" {
-			r := m.Sim.Rules[m.cursor]
-			m.Sim.AddLeaf("⚙", "rule "+r.ID+" pushed to nodes (signed)")
-			m.say("pushed " + r.ID + " to BR-01..04 as switch table")
+			return m.realAction("rule:push")
 		}
 	case TLedger:
 		if a == "enter" {
 			ev := m.Sim.Events
 			i := len(ev) - 1 - m.cursor
 			if i < 0 || i >= len(ev) {
-				return
+				return nil
 			}
 			ok, err := m.Sim.L.VerifyEntry(ev[i].Seq)
 			switch {
@@ -402,21 +401,21 @@ func (m *Model) tabAction(a string) {
 			}
 		}
 	case TEon:
-		if a == "enter" && m.eonStep == 3 && m.eonRune < len(m.eonRunes) {
-			r := m.eonRunes[m.eonRune]
-			m.eonRune++
-			m.Sim.AddLeaf("ᚱ", fmt.Sprintf("rune %d → %s · sha256 %s", m.eonRune, r.Bearer, r.Fingerprint()))
-			if m.eonRune >= 5 {
-				m.eonStep = 4
+		if a == "enter" {
+			if m.Sim.ManPath == "" {
+				m.say("no manifest: hold the ceremony with qslims-altar first")
+			} else if _, err := eon.Load(m.Sim.ManPath); err != nil {
+				m.say("✖ " + err.Error())
+			} else {
+				m.say("✓ manifest intact: pk_eon_id matches pk_eon · " + m.Sim.ManPath)
 			}
-		} else if a == "enter" && m.eonStep >= 6 {
-			m.eonStep, m.eonChars, m.eonRune = 0, 0, 0
 		}
 	case THaystack:
 		m.hsAction(a)
 	case TSettings:
 		m.settingsAction(a)
 	}
+	return nil
 }
 
 func (m *Model) listLen() int {
@@ -424,7 +423,7 @@ func (m *Model) listLen() int {
 	case TDash, TReactors:
 		return len(m.Sim.Reactors)
 	case TFiles:
-		return len(mockFiles)
+		return len(m.Sim.Docs)
 	case TRules:
 		return len(m.Sim.Rules)
 	case TSettings:
@@ -502,34 +501,6 @@ func (m *Model) hsAction(a string) {
 	}
 }
 
-func (m *Model) eonTick() {
-	if m.Tab != TEon {
-		return
-	}
-	if m.eonRunes == nil || (m.eonStep == 0 && m.eonChars == 0) {
-		// demo ceremony: a throwaway 32-byte secret, really split 3-of-5.
-		// the fingerprints on screen are the real SHA-256 of each rune.
-		secret := make([]byte, 32)
-		rand.Read(secret)
-		m.eonRunes, _ = sss.Carve(uint32(m.Sim.Eon+1), secret, 3, bearers)
-		clear(secret)
-	}
-	if m.Lite {
-		m.eonChars = 999
-	} else {
-		m.eonChars += 2
-	}
-	if m.eonChars > 80 && m.tick%8 == 0 && m.eonStep < 3 {
-		m.eonStep++
-	}
-	if m.eonStep >= 4 && m.eonStep < 6 && m.tick%8 == 0 {
-		m.eonStep++
-		if m.eonStep == 6 {
-			m.Sim.AddLeaf("✶", fmt.Sprintf("EON %d sealed · 5 rune fingerprints published", m.Sim.Eon+1))
-		}
-	}
-}
-
 func (m *Model) hsTick() {
 	if m.hsStep == 3 && m.hsProg < 1 {
 		m.hsProg += 0.013
@@ -566,7 +537,7 @@ func (m *Model) cmdKey(k string) tea.Cmd {
 var paletteCmds = []string{
 	"mode boomer", "mode guided", "mode normal", "mode pro", "mode vim",
 	"theme templeos", "theme dos", "theme falloutnv", "theme fallout4", "theme matrix",
-	"lite", "ceremony", "haystack", "ledger", "files", "rules", "reactors", "dash", "settings", "q",
+	"lite", "push", "new ", "eon", "haystack", "ledger", "files", "rules", "reactors", "dash", "settings", "q",
 }
 
 func (m *Model) runCmd(c string) tea.Cmd {
@@ -582,6 +553,9 @@ func (m *Model) runCmd(c string) tea.Cmd {
 		return nil
 	}
 	m.leaf("cmd :" + c)
+	if cmd, ok := m.realCmd(f, c); ok {
+		return cmd
+	}
 	switch f[0] {
 	case "q", "q!", "wq", "x", "quit":
 		return tea.Quit
@@ -605,16 +579,6 @@ func (m *Model) runCmd(c string) tea.Cmd {
 		}
 	case "lite":
 		m.do("lite")
-	case "e", "edit":
-		m.setTab(TFiles)
-		if len(f) > 1 {
-			for i, mf := range mockFiles {
-				if strings.Contains(mf.name, f[1]) {
-					m.cursor = i
-					m.tabAction("enter")
-				}
-			}
-		}
 	case "ceremony", "eon":
 		m.setTab(TEon)
 	default:

@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,24 +12,42 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
+	"qslims/internal/eon"
 	"qslims/internal/ledger"
 	"qslims/internal/mock"
 )
 
-// a model over a REAL ledger in a temp dir, sync off for speed
+var testManifest = func() *eon.Manifest {
+	m, runes, err := eon.Forge(5, "The Long Sand", 3, []string{"Dr. Kynes", "Dr. Yueh", "Dr. Fenring", "Dr. Hawat", "Dr. Idaho"}, nil, "altar-test", true, "os-csprng")
+	if err != nil {
+		panic(err)
+	}
+	eon.Wipe(runes)
+	return m
+}()
+
+// a model over a REAL ledger, rulebook and file dir in a temp dir, sync off for speed
 func newTestModel(t testing.TB, lite bool) *Model {
-	dir := t.TempDir()
-	k, err := mock.LoadOrCreateDevKeys(dir)
+	return newTestModelAt(t, lite, t.TempDir(), nil)
+}
+
+func newTestModelAt(t testing.TB, lite bool, dir string, man *eon.Manifest) *Model {
+	k, err := mock.LoadOrCreateDevKeys(filepath.Join(dir, "ledger"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := ledger.Open(dir, k.Sci.Public(), k.Eon.Public())
+	pk := k.Eon.Public()
+	if man != nil {
+		pk, _ = man.PK()
+	}
+	l, err := ledger.Open(filepath.Join(dir, "ledger"), k.Sci.Public(), pk)
 	if err != nil {
 		t.Fatal(err)
 	}
 	l.Sync = false
 	t.Cleanup(func() { l.Close() })
-	return New(lite, "", mock.New(l, k.Sci))
+	return New(lite, "", mock.New(mock.Config{L: l, Reader: k.Sci, Signer: k.Signer, SignerPQ: k.SignerPQ,
+		Dir: dir, Manifest: man, ManPath: filepath.Join(dir, "eon", "eon-x.public.json")}))
 }
 
 // every tab × every mode × a few sizes: every row must be EXACTLY the terminal width
@@ -39,13 +58,17 @@ func TestFrameIntegrity(t *testing.T) {
 		for md := Boomer; md <= Vim; md++ {
 			for tab := 0; tab < nTabs; tab++ {
 				for _, lite := range []bool{false, true} {
-					m := newTestModel(t, lite)
+					var man *eon.Manifest
+					if tab == TEon && lite { // the eon view, both with and without a ceremony held
+						man = testManifest
+					}
+					m := newTestModelAt(t, lite, t.TempDir(), man)
 					m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 					m.Mode, m.Tab = md, tab
 					for i := 0; i < 30; i++ { // run some ticks so eon/haystack advance
 						m.Update(tickMsg{})
 					}
-					m.eonStep, m.hsStep = 3, tab%5
+					m.hsStep = tab % 5
 					out := m.View()
 					rows := strings.Split(out, "\n")
 					name := fmt.Sprintf("%dx%d/%s/%s/lite=%v", sz[0], sz[1], md, tabNames[tab], lite)
@@ -83,14 +106,15 @@ func TestDump(t *testing.T) {
 			if md != Normal && tab != TDash {
 				continue
 			}
-			m := newTestModel(t, false)
+			var man *eon.Manifest
+			if tab == TEon && os.Getenv("QSLIMS_DUMP_NOEON") == "" {
+				man = testManifest
+			}
+			m := newTestModelAt(t, false, t.TempDir(), man)
 			m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 			m.Mode, m.Tab = md, tab
 			for i := 0; i < 60; i++ {
 				m.Update(tickMsg{})
-			}
-			if tab == TEon {
-				m.eonStep, m.eonRune, m.eonChars = 3, 2, 999
 			}
 			if tab == THaystack {
 				m.hsStep = 1

@@ -1,10 +1,15 @@
-// qslims-mock: the UI over SIMULATED reactors and a REAL ledger.
-// every action is sealed (ML-KEM-768+X25519) and appended to a BLAKE3 MMR.
+// qslims-mock: the UI over SIMULATED reactors and REAL everything else:
+// ledger, rules (compiled, run, signed), files, and the Altar's eon manifest.
 //
-//	go run ./cmd/qslims-mock                  throwaway ledger in a temp dir
-//	go run ./cmd/qslims-mock -ledger DIR      persistent ledger in DIR
+//	go run ./cmd/qslims-mock                  throwaway data dir in /tmp
+//	go run ./cmd/qslims-mock -data DIR        persistent: DIR/{ledger,files,rules.txt,eon}
 //	go run ./cmd/qslims-mock -lite            lite rendering
-//	make dev                                  hot reload; ledger in go/tmp/ledger
+//	make dev                                  hot reload; data in go/tmp
+//
+// to hold a real ceremony and have the ledger seal to its PK_EON:
+//
+//	qslims-altar ceremony -eon 1 … -out /media/altar
+//	cp /media/altar/eon-1.public.json DIR/eon/
 package main
 
 import (
@@ -12,9 +17,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"qslims/internal/eon"
 	"qslims/internal/ledger"
 	"qslims/internal/mock"
 	"qslims/internal/tty"
@@ -24,32 +31,74 @@ import (
 func main() {
 	lite := flag.Bool("lite", false, "lite rendering: no braille, no animation")
 	state := flag.String("state", os.Getenv("QSLIMS_DEV_STATE"), "file to persist ui state across hot reloads")
-	ledgerDir := flag.String("ledger", "", "ledger directory (default: next to -state, else a throwaway temp dir)")
+	data := flag.String("data", "", "data directory (default: next to -state, else a throwaway temp dir)")
+	manifest := flag.String("eon", "", "the eon's public manifest (default: newest DATA/eon/eon-*.public.json)")
 	flag.Parse()
-	if err := run(*lite, *state, *ledgerDir); err != nil {
+	if err := run(*lite, *state, *data, *manifest); err != nil {
 		fmt.Fprintln(os.Stderr, "qslims-mock:", err)
 		os.Exit(1)
 	}
 }
 
-func run(lite bool, state, ledgerDir string) error {
+// NewestManifest: the highest-numbered manifest in dir. a bad one is an error, never skipped.
+func newestManifest(dir string) (*eon.Manifest, string, error) {
+	ps, _ := filepath.Glob(filepath.Join(dir, "eon-*.public.json"))
+	type found struct {
+		m *eon.Manifest
+		p string
+	}
+	var fs []found
+	for _, p := range ps {
+		m, err := eon.Load(p)
+		if err != nil {
+			return nil, "", err
+		}
+		fs = append(fs, found{m, p})
+	}
+	if len(fs) == 0 {
+		return nil, "", nil
+	}
+	sort.Slice(fs, func(i, j int) bool { return fs[i].m.Eon > fs[j].m.Eon })
+	return fs[0].m, fs[0].p, nil
+}
+
+func run(lite bool, state, data, manPath string) error {
 	switch {
-	case ledgerDir != "":
+	case data != "":
 	case state != "":
-		ledgerDir = filepath.Join(filepath.Dir(state), "ledger")
+		data = filepath.Dir(state)
 	default:
-		d, err := os.MkdirTemp("", "qslims-mock-ledger-")
+		d, err := os.MkdirTemp("", "qslims-mock-")
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(d)
-		ledgerDir = d
+		data = d
 	}
+	ledgerDir := filepath.Join(data, "ledger")
 	keys, err := mock.LoadOrCreateDevKeys(ledgerDir)
 	if err != nil {
 		return err
 	}
-	l, err := ledger.Open(ledgerDir, keys.Sci.Public(), keys.Eon.Public())
+	var man *eon.Manifest
+	if manPath != "" {
+		man, err = eon.Load(manPath)
+	} else {
+		os.MkdirAll(filepath.Join(data, "eon"), 0o700)
+		man, manPath, err = newestManifest(filepath.Join(data, "eon"))
+	}
+	if err != nil {
+		return err
+	}
+	// every entry is sealed to the scientist AND the eon. with a real ceremony
+	// that's the Altar's PK_EON (recoverable only from k runes); otherwise a dev key.
+	eonPK := keys.Eon.Public()
+	if man != nil {
+		if eonPK, err = man.PK(); err != nil {
+			return err
+		}
+	}
+	l, err := ledger.Open(ledgerDir, keys.Sci.Public(), eonPK)
 	if err != nil {
 		return fmt.Errorf("ledger %s: %w", ledgerDir, err)
 	}
@@ -60,7 +109,8 @@ func run(lite bool, state, ledgerDir string) error {
 
 	opts, cleanup := tty.Options(true)
 	defer cleanup()
-	m := ui.New(lite, state, mock.New(l, keys.Sci))
-	_, err = tea.NewProgram(m, opts...).Run()
+	sim := mock.New(mock.Config{L: l, Reader: keys.Sci, Signer: keys.Signer, SignerPQ: keys.SignerPQ,
+		Dir: data, Manifest: man, ManPath: manPath})
+	_, err = tea.NewProgram(ui.New(lite, state, sim), opts...).Run()
 	return err
 }

@@ -16,12 +16,15 @@ import (
 	"path/filepath"
 
 	"qslims/internal/crypto/hybrid"
+	"qslims/internal/crypto/qhash"
+	"qslims/internal/crypto/sig"
 )
 
 const devKeyFile = "DEV-ONLY-INSECURE-mock-keys.bin"
 
 type DevKeys struct {
-	Sci, Eon *hybrid.PrivateKey
+	Sci, Eon         *hybrid.PrivateKey
+	Signer, SignerPQ *sig.Signer // the operator's rule-push signing key (classic / hybrid PQ)
 }
 
 // LoadOrCreateDevKeys reads (or makes) 2 × 32-byte seeds in dir.
@@ -54,5 +57,15 @@ func LoadOrCreateDevKeys(dir string) (*DevKeys, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DevKeys{Sci: sci, Eon: eon}, nil
+	ss := qhash.KDF("qslims v1 dev signer", sig.SeedSize, b[:hybrid.SeedSize])
+	defer clear(ss)
+	signer, err := sig.FromSeed(ss, false)
+	if err != nil {
+		return nil, err
+	}
+	signerPQ, err := sig.FromSeed(ss, true)
+	if err != nil {
+		return nil, err
+	}
+	return &DevKeys{Sci: sci, Eon: eon, Signer: signer, SignerPQ: signerPQ}, nil
 }
