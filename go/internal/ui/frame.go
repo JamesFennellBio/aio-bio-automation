@@ -177,3 +177,8 @@ func (s Sty) Bar(frac float64, w int) string {
 	full := int(frac * float64(w))
 	return s.Acc.Render(strings.Repeat("▒", full)) + s.Dim.Render(strings.Repeat("░", w-full))
 }
+
+// exported for other TUIs (the Altar) that reuse the look
+func (s Sty) Fit(line string, n int) string    { return s.fit(line, n) }
+func (s Sty) Center(line string, n int) string { return s.center(line, n) }
+func (s Sty) Blank(n int) string               { return s.blank(n) }

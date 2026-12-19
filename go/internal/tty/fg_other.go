@@ -1,7 +1,7 @@
 //go:build !(linux || darwin || freebsd || netbsd || openbsd)
 
-package main
+package tty
 
 import "os"
 
-func takeForeground(*os.File) func() { return func() {} }
+func TakeForeground(*os.File) func() { return func() {} }

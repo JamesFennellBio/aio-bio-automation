@@ -297,9 +297,9 @@ func (m *Model) hint() string {
 	case Guided:
 		return s.Acc.Render(" ➜ NEXT: ") + s.Base.Render(m.guide())
 	case Normal:
-		return m.keyLine([][2]string{{"Tab", "next view"}, {"⇧Tab", "prev"}, {"F9", "mode"}, {"F10", "theme"}, {"q", "quit"}})
+		return m.keyLine([][2]string{{"Tab/hl", "views"}, {"jk", "move"}, {":", "cmd"}, {"F9", "mode"}, {"F10", "theme"}, {"q", "quit"}})
 	case Pro:
-		return m.keyLine([][2]string{{"d r u f l e h s", "views"}, {"^P", "palette"}, {"t", "theme"}, {"m", "mode"}, {"x", "lite"}, {"q", "quit"}})
+		return m.keyLine([][2]string{{"1-8/hl", "views"}, {"jk gg G", "move"}, {":", "cmd"}, {"^P", "palette"}, {"t", "theme"}, {"m", "mode"}, {"q", "quit"}})
 	case Vim:
 		r := m.Sim.Reactors[m.sel]
 		l := s.Sel.Render(" NORMAL ") + s.Base.Render(" "+strings.ToLower(tabNames[m.Tab])+" ["+r.ID+"]")

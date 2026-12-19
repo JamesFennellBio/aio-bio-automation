@@ -47,7 +47,14 @@ const (
 
 var tabNames = []string{"DASH", "REACTORS", "RULES", "FILES", "LEDGER", "EON", "HAYSTACK", "SETTINGS"}
 var tabBoomer = []string{"Overview", "Bioreactors", "Rules", "Files", "History log", "Key ceremony", "Recovery drive", "Settings"}
-var tabHotkey = []string{"d", "r", "u", "f", "l", "e", "h", "s"} // proficient mode single keys
+var tabHotkey = []string{"1", "2", "3", "4", "5", "6", "7", "8"} // pro mode: digits (letters now belong to vim)
+
+// vimKeys: active in ALL modes
+var vimKeys = map[string]string{
+	"j": "down", "k": "up", "h": "tabprev", "l": "tabnext", "G": "last",
+	":": "cmd", "/": "search", "x": "toggle", "w": "metnext", "b": "metprev",
+	"ctrl+d": "last", "ctrl+u": "first", "i": "enter",
+}
 
 // ── model ───────────────────────────────────────────────────────────────────
 
@@ -257,14 +264,23 @@ func (m *Model) key(k string) tea.Cmd {
 			}
 		}
 	}
+	// vim keys work in EVERY mode. a mode's own keys are layered underneath:
+	// where they collide, vim wins (so hjkl/gg/G/:// mean the same everywhere).
+	if m.pendingG {
+		m.pendingG = false
+		if k == "g" {
+			return m.do("first")
+		}
+	}
+	if k == "g" {
+		m.pendingG = true
+		return nil
+	}
 	a := ""
 	switch m.Mode {
 	case Boomer:
 		a = map[string]string{"up": "up", "down": "down", "left": "left", "right": "right", "enter": "enter",
 			" ": "enter", "q": "?quit", "esc": "back", "backspace": "back"}[k]
-		if n, err := strconv.Atoi(k); err == nil && n >= 1 && n <= nTabs {
-			a = "tab:" + k
-		}
 	case Guided, Normal:
 		a = map[string]string{"up": "up", "down": "down", "left": "left", "right": "right", "enter": "enter",
 			" ": "toggle", "tab": "tabnext", "shift+tab": "tabprev", "q": "quit", "esc": "back",
@@ -272,26 +288,16 @@ func (m *Model) key(k string) tea.Cmd {
 	case Pro:
 		a = map[string]string{"up": "up", "down": "down", "left": "left", "right": "right", "enter": "enter",
 			" ": "toggle", "tab": "tabnext", "shift+tab": "tabprev", "q": "quit", "ctrl+p": "palette",
-			"esc": "back", "[": "metprev", "]": "metnext", "t": "theme", "m": "mode", "x": "lite"}[k]
-		for i, hk := range tabHotkey {
-			if k == hk {
-				a = fmt.Sprintf("tab:%d", i+1)
-			}
-		}
+			"esc": "back", "[": "metprev", "]": "metnext", "t": "theme", "m": "mode"}[k]
 	case Vim:
-		if m.pendingG {
-			m.pendingG = false
-			if k == "g" {
-				return m.do("first")
-			}
-		}
-		a = map[string]string{"j": "down", "k": "up", "h": "tabprev", "l": "tabnext", "enter": "enter",
-			"G": "last", ":": "cmd", "/": "search", "esc": "back", "x": "toggle", "w": "metnext", "b": "metprev",
-			"ctrl+d": "last", "ctrl+u": "first", "i": "enter"}[k]
-		if k == "g" {
-			m.pendingG = true
-			return nil
-		}
+		a = map[string]string{"enter": "enter", "esc": "back", "up": "up", "down": "down"}[k]
+	}
+	if v, ok := vimKeys[k]; ok {
+		a = v
+	}
+	// digits jump straight to a view in every mode except vim (there they'd be counts)
+	if n, err := strconv.Atoi(k); err == nil && n >= 1 && n <= nTabs && m.Mode != Vim {
+		a = "tab:" + k
 	}
 	return m.do(a)
 }

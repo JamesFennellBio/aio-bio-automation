@@ -14,11 +14,10 @@ import (
 	"path/filepath"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
 
 	"qslims/internal/ledger"
 	"qslims/internal/mock"
+	"qslims/internal/tty"
 	"qslims/internal/ui"
 )
 
@@ -59,21 +58,8 @@ func run(lite bool, state, ledgerDir string) error {
 		fmt.Fprintln(os.Stderr, "ledger recovery:", msg)
 	}
 
-	// under air, stdout/stdin may not be the tty. talk to /dev/tty directly.
-	opts := []tea.ProgramOption{tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithInputTTY()}
-	if tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0); err == nil {
-		defer tty.Close()
-		defer takeForeground(tty)()
-		opts = append(opts, tea.WithOutput(tty))
-		r := lipgloss.NewRenderer(tty)
-		lipgloss.SetDefaultRenderer(r)
-	}
-	// the parchment needs truecolor. 16-colour terminals get what they get.
-	if os.Getenv("NO_COLOR") == "" && termenv.EnvColorProfile() != termenv.Ascii {
-		lipgloss.SetColorProfile(termenv.TrueColor)
-	}
-	lipgloss.SetHasDarkBackground(false)
-
+	opts, cleanup := tty.Options(true)
+	defer cleanup()
 	m := ui.New(lite, state, mock.New(l, keys.Sci))
 	_, err = tea.NewProgram(m, opts...).Run()
 	return err

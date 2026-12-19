@@ -1,6 +1,6 @@
 //go:build linux || darwin || freebsd || netbsd || openbsd
 
-package main
+package tty
 
 // air (and anything else that Setpgid's its child) runs us in a BACKGROUND
 // process group. the moment bubbletea touches the tty the kernel hits us with
@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func takeForeground(tty *os.File) (restore func()) {
+func TakeForeground(tty *os.File) (restore func()) {
 	fd := int(tty.Fd())
 	orig, err := unix.IoctlGetInt(fd, unix.TIOCGPGRP)
 	if err != nil {
