@@ -97,7 +97,7 @@ type Event struct {
 // icon ↔ ledger Kind. the Kind is what's stored; the icon is just UI.
 var kinds = map[string]string{
 	"⌨": "ui.local", "⚠": "rule.fire", "⚿": "session.open", "⚙": "rule.push",
-	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault", "§": "rule.edit", "⌂": "vault",
+	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault", "§": "rule.edit", "⌂": "vault", "☍": "link",
 }
 
 func iconFor(kind string) string {
@@ -140,6 +140,9 @@ type Sim struct {
 	Docs      []files.Info
 	LastOp    map[string]Event // newest ledger entry per document
 	scanned   int
+
+	net     *netState // nil = not joined to a server
+	dataDir string
 
 	t, lastRun int
 }
@@ -200,6 +203,7 @@ func New(c Config) *Sim {
 		who = fmt.Sprintf("EON %d PK_EON %s", c.Manifest.Eon, c.Manifest.KeyID)
 	}
 	s.AddLeaf("⚿", "session open (mock) · sealing to "+who)
+	s.dataDir = c.Dir
 	if c.Dir != "" {
 		s.openRules(filepath.Join(c.Dir, "rules.txt"))
 		s.openVault(c.Dir)
@@ -320,4 +324,12 @@ func (s *Sim) RootHex() string    { r := s.L.Root(); return r.Hex() }
 func FakeHash(seed string) string {
 	h := sha256.Sum256([]byte(seed))
 	return hex.EncodeToString(h[:])
+}
+
+// DataDir: where this opnode keeps ledger/, vault/, link/ ("DATA" if none).
+func (s *Sim) DataDir() string {
+	if s.dataDir == "" {
+		return "DATA"
+	}
+	return s.dataDir
 }

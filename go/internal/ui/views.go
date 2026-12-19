@@ -45,7 +45,7 @@ type seg struct {
 	act  string // click action, "" = not clickable
 }
 
-var tabNice = []string{"Dashboard", "Reactors", "Rules", "Files", "Ledger", "Eon", "Haystack", "Settings"}
+var tabNice = []string{"Dashboard", "Reactors", "Rules", "Files", "Ledger", "Eon", "Haystack", "Link", "Settings"}
 var modeNice = []string{"Boomer", "Guided", "Normal", "Pro", "I UsE vIm bTw"}
 var stageNum = []string{"①", "②", "③", "④", "⑤"}
 
@@ -151,13 +151,16 @@ func segZones(ss []seg, x0, y int) []zone {
 	return z
 }
 
+// boomer: big buttons in 2 rows
+const boomerCols = (nTabs + 1) / 2
+
 func (m *Model) zones() []zone {
 	var z []zone
 	in := m.w - 2
 	if m.Mode == Boomer {
-		bw := in / 4
+		bw := in / boomerCols
 		for i := 0; i < nTabs; i++ {
-			r, c := i/4, i%4
+			r, c := i/boomerCols, i%boomerCols
 			for dy := 1; dy <= 3; dy++ {
 				z = append(z, zone{1 + c*bw, 1 + (c+1)*bw, r*3 + dy, fmt.Sprintf("tab:%d", i+1)})
 			}
@@ -191,15 +194,20 @@ func (m *Model) header() Lines {
 	}
 	modeRow = s.fit(modeRow, in-W(th)) + th
 	if m.Mode == Boomer {
-		bw := in / 4
+		bw := in / boomerCols
 		var rows Lines
 		for r := 0; r < 2; r++ {
 			var bs []Lines
-			for c := 0; c < 4; c++ {
-				i := r*4 + c
+			for c := 0; c < boomerCols; c++ {
+				i := r*boomerCols + c
+				if i >= nTabs {
+					bs = append(bs, Lines{s.blank(bw), s.blank(bw), s.blank(bw)})
+					continue
+				}
 				bs = append(bs, s.BigButton(fmt.Sprintf("%d  %s", i+1, tabBoomer[i]), bw, i == m.Tab))
 			}
-			bs = append(bs, Lines{s.blank(in - 4*bw), s.blank(in - 4*bw), s.blank(in - 4*bw)})
+			rest := in - boomerCols*bw
+			bs = append(bs, Lines{s.blank(rest), s.blank(rest), s.blank(rest)})
 			rows = append(rows, s.HJoin(bs...)...)
 		}
 		rows = append(rows, modeRow)
@@ -280,10 +288,7 @@ func (m *Model) status() string {
 	sep := s.Bord.Render(" │ ")
 	return s.Acc.Render("△ MMR ") + s.Base.Render(root[:4]+"…"+root[60:]) +
 		s.Dim.Render(fmt.Sprintf(" · %s leaves · %d peak%s · ", thou(int(m.Sim.Leaves())), m.Sim.Peaks(), plural(m.Sim.Peaks()))) +
-		s.Warn.Render("⛓ local only") + sep +
-		s.Err.Render(beat) + s.Base.Render(fmt.Sprintf(" UDP %d ms", m.Sim.RTT.Milliseconds())) + sep +
-		s.Base.Render(fmt.Sprintf("≋ chaff %d%%", m.chaff)) + sep +
-		s.Base.Render("⚿ TLS1.3+MLKEM") + sep + pq
+		m.linkStatus(beat) + sep + pq
 }
 
 func (m *Model) hint() string {
@@ -328,6 +333,7 @@ var viewKeys = [][][2]string{
 	TLedger:   {{"↑↓", "leaf"}, {"⏎", "prove inclusion"}},
 	TEon:      {{"⏎", "re-check manifest"}},
 	THaystack: {{"↑↓", "option"}, {"␣", "toggle"}, {"⏎", "next"}, {"⌫", "back"}},
+	TLink:     {{"⏎", "reconnect now"}},
 	TSettings: {{"↑↓", "setting"}, {"←→", "change"}},
 }
 
@@ -365,6 +371,8 @@ func (m *Model) guide() string {
 		return "The Eon Ceremony is held on the airgapped Altar (qslims-altar), never here. This page shows what it published."
 	case THaystack:
 		return "Space toggles an option, Enter goes forward, Backspace goes back. Take your time: this is your last resort."
+	case TLink:
+		return "This is the real connection to the lab server. Green means the server hears this node's heartbeat. Enter reconnects."
 	case TSettings:
 		return "↑/↓ choose a setting, ←/→ change it. Modes change how much help you get. Themes change colours."
 	}
@@ -418,6 +426,8 @@ func (m *Model) View() string {
 		body = m.viewEon(m.w, bh)
 	case THaystack:
 		body = m.viewHaystack(m.w, bh)
+	case TLink:
+		body = m.viewLink(m.w, bh)
 	case TSettings:
 		body = m.viewSettings(m.w, bh)
 	}

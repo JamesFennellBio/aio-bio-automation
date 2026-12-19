@@ -75,12 +75,18 @@ Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `ru
 - The sim's DO wave swings ±7: tests pin readings instead of assuming R7 fires.
 - Argon2id 1 GiB slot ≈ 1.1 s here; scrypt lite ≈ 0.33 s. KDFs run off the UI thread.
 
-## Status (2026-12-19) — phase 3 transport/server/proxy built, NOT yet committed
-Phase 3 done so far: PKI, PQ TLS, app handshake, sealed UDP + chaff, proxy, server,
+## Status (2026-12-19) — phase 3 committed (b787d1e); LINK view built, not yet committed
+LINK tab (9th, before SETTINGS; Boomer grid now 2×5): real link via mock/linksim.go
+(goroutine, backoff reconnect, ⏎ = reconnect now, events → ledger via Tick as "☍ link").
+Opnode joins if DATA/link/*.join.json + DATA/link/node.key exist (or -join/-nodekey).
+Footer shows real RTT/PQ/chaff ↑↓ when joined, "⛓ local only · ♡ not joined" otherwise.
+Dev server: go/tmp/server-dev (run: go/tmp/bin/qslims-server run -dir go/tmp/server-dev
+-listen 127.0.0.1:17443 -udp 127.0.0.1:17444 -insecure-dev-eon); kill it by exact PID.
+
+Phase 3: PKI, PQ TLS, app handshake, sealed UDP + chaff, proxy, server,
 link, qslims-server CLI; e2e test (2 nodes, FAULT/recover, root divergence, refusals,
 HTTP side) + real-binary smoke test. Server events → server ledger sealed to PK_EON
-(DIR/eon/ manifest, else refuses unless -insecure-dev-eon). Not yet: opnode UI wired to
-a real link (footer ♥ UDP/chaff are still simulated — DRAW IT FIRST), MMR co-signing,
+(DIR/eon/ manifest, else refuses unless -insecure-dev-eon). Not yet: MMR co-signing,
 20 GB log rings, admin over the control channel, h2 on the HTTP side.
 
 ## Status (2026-12-18, end of day 1) — 6 signed commits on qslims/phase-0-ui
@@ -97,7 +103,7 @@ Open items:
   move the cursor); likely the stale pre-restart window. Re-check if James reports again.
 - Dev data: `go/tmp/files.plaintext-imported-*` (James to check & delete);
   `go/tmp/ledger/ledger.qlog.corrupt-*` holds 120 KB cut by salvage (two-writer incident).
-- Next: opnode ↔ server link in the TUI (-join bundle), server-sequenced MMR co-signed
+- Next: server-sequenced MMR co-signed
   by opnodes, 20 GB PK_EON-wrapped log rings per scientist.
 - Later: ESP32-C6 Rust firmware running the QRUL table (list every `unsafe`), FIDO2
   (build tag, cgo), haystack drives (1M needles, 1000× Argon2id 1 GiB t=16, oracle NOTE),

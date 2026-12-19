@@ -412,15 +412,7 @@ func cmdPing(args []string) error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(*kp)
-	if err != nil {
-		return err
-	}
-	if len(raw) != 1+sig.SeedSize {
-		return errors.New("bad node key file")
-	}
-	me, err := sig.FromSeed(raw[1:], raw[0] == 1)
-	clear(raw)
+	me, err := link.LoadKey(*kp)
 	if err != nil {
 		return err
 	}

@@ -32,6 +32,8 @@ func main() {
 	state := flag.String("state", os.Getenv("QSLIMS_DEV_STATE"), "file to persist ui state across hot reloads")
 	data := flag.String("data", "", "data directory (default: next to -state, else a throwaway temp dir)")
 	manifest := flag.String("eon", "", "the eon's public manifest (default: newest DATA/eon/eon-*.public.json)")
+	join := flag.String("join", "", "join bundle from qslims-server (default: DATA/link/*.join.json)")
+	nodeKey := flag.String("nodekey", "", "this node's key file (default: DATA/link/node.key)")
 	salvage := flag.Bool("salvage", false, "the ledger is corrupt mid-file: keep every entry before the damage, save the rest aside, then exit")
 	flag.Parse()
 	if *salvage {
@@ -41,7 +43,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(*lite, *state, *data, *manifest); err != nil {
+	if err := run(*lite, *state, *data, *manifest, *join, *nodeKey); err != nil {
 		fmt.Fprintln(os.Stderr, "qslims-mock:", err)
 		os.Exit(1)
 	}
@@ -82,7 +84,7 @@ func salvageLedger(state, data string) error {
 	return nil
 }
 
-func run(lite bool, state, data, manPath string) error {
+func run(lite bool, state, data, manPath, join, nodeKey string) error {
 	data = dataDir(state, data)
 	switch {
 	case data != "":
@@ -130,6 +132,18 @@ func run(lite bool, state, data, manPath string) error {
 	defer cleanup()
 	sim := mock.New(mock.Config{L: l, Reader: keys.Sci, Signer: keys.Signer, SignerPQ: keys.SignerPQ,
 		Dir: data, Manifest: man, ManPath: manPath})
+	if join == "" {
+		join, nodeKey = mock.FindLink(data)
+	} else if nodeKey == "" {
+		nodeKey = filepath.Join(filepath.Dir(join), "node.key")
+	}
+	if join != "" {
+		// a broken bundle/key is a setup error: say so before the TUI takes the screen
+		if err := sim.StartLink(join, nodeKey); err != nil {
+			return fmt.Errorf("link: %w", err)
+		}
+		defer sim.StopLink()
+	}
 	_, err = tea.NewProgram(ui.New(lite, state, sim), opts...).Run()
 	return err
 }

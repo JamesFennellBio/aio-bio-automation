@@ -12,6 +12,7 @@ import (
 	"math"
 	mrand "math/rand/v2"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -267,3 +268,23 @@ func (l *Link) Drop() { l.udp.Close(); l.conn.Close() }
 
 // Quiet: stop sending heartbeats while staying connected (tests).
 func (l *Link) Quiet(on bool) { l.pauseHeartbeat.Store(on) }
+
+// LoadKey reads a node identity file: pq flag byte ‖ 32-byte seed (0600).
+func LoadKey(path string) (*sig.Signer, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("link: %s is readable by others (%v): chmod 600 it", path, st.Mode().Perm())
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(raw)
+	if len(raw) != 1+sig.SeedSize || raw[0] > 1 {
+		return nil, fmt.Errorf("link: %s is not a node key", path)
+	}
+	return sig.FromSeed(raw[1:], raw[0] == 1)
+}

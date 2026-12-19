@@ -864,3 +864,58 @@
 ┌─ PROMPT · 2026-12-18 23:07:15 · James
 │ commit it i am at the key, then wire the link view
 └─
+
+┌─ RESPONSE · 2026-12-18 23:07:19 · Claude (claude-opus-5-5)
+│ No keys, join files or ledger data are staged. Committing; touch the key when it blinks:
+│ 
+│ Signed: `b787d1e` (G). Now the LINK view. I need to see how tabs, the footer and the mock's startup fit together:
+│ 
+│ Writing the mock-side link manager. It runs in the background with backoff and reconnect, and the UI reads a snapshot under a mutex:
+│ 
+│ Vet is clean. Now the UI: a LINK tab before SETTINGS, its view, and a footer that shows real link data or says plainly that it isn't joined.
+│ 
+│ Writing the LINK view and the footer:
+│ 
+│ Nine big Boomer buttons no longer fit a 100-column terminal. The click test caught a tab whose click zone lands on the border. Checking how Boomer lays them out:
+│ 
+│ Boomer's grid is hard-coded as 2×4, so the ninth button is never drawn. Both the drawing and the click zones need 2×5:
+│ 
+│ Tests pass. I'll add a wire test that joins a real in-process server from the TUI model, then checks the LINK view, the footer and the ledger entry:
+│ 
+│ Air didn't pick up the `touch`, since it only reacts to writes. I'll trigger a real write instead:
+│ 
+│ The dev opnode has joined the dev server over X25519MLKEM768 with ML-DSA. So that the LINK view has a second node to show, I'll run a short-lived opnode-2 for ten minutes:
+│ 
+│ Both nodes are live. Updating `CLAUDE.md` so the next session knows about the LINK tab and the dev server:
+│ 
+│ The phase 3 commit is in, and the LINK view is live in your dev window, showing a real connection to a real server. Phase 3 is commit `b787d1e`, signed with your key. The LINK view work isn't committed yet.
+│ 
+│ **What's running for you to look at:** a dev `qslims-server` on 127.0.0.1:17443. Your dev opnode joined it over X25519MLKEM768 with ML-DSA on both sides. A second node, opnode-2, is connected for 10 minutes so you can see two rows. After it disconnects, opnode-2 should show `✖ FAULT link lost`.
+│ 
+│ **The LINK view** is a new 9th tab, before Settings. Pro and Normal mode reach it with digit 8 or F8, and Settings is now 9.
+│ - **Top section:** server, lab, node name and state, the negotiated TLS, the pinned CA and server identity fingerprints, and how the session key is formed.
+│ - **Counters:** RTT, heartbeat interval and timeout, heartbeats and chaff sent and received with the actual chaff share, and a count of rejected (forged or replayed) packets. It also shows when this node last signed and reported its ledger root.
+│ - **Node list:** the server's view of every node: online, FAULT with the reason, or never connected.
+│ - **Enter** reconnects immediately instead of waiting out the backoff.
+│ - **When the opnode isn't joined**, the view says so and lists the exact `enroll` and `bundle` commands.
+│ 
+│ **Behaviour:**
+│ - **Startup:** the opnode joins automatically if `DATA/link/*.join.json` and `DATA/link/node.key` exist; `-join` and `-nodekey` override that. A broken join file or key stops startup with an error before the TUI opens. The key file must be `chmod 600`.
+│ - **Ledger:** joins and outages go into the ledger, with one "link down" entry per distinct failure rather than one per retry.
+│ - **Footer:** it no longer fakes anything. Joined, it shows `♥ 127.0.0.1:17443 84µs · PQ ✓ │ ≋ chaff 30% ↑29% ↓31%`. Not joined, it shows `⛓ local only │ ♡ not joined`.
+│ - **Boomer:** the big buttons are now 2 rows of 5, so the ninth tab fits.
+│ - **Roots:** each node's root comes from its own local ledger, so the roots won't match yet; the view says so. They only agree once the server keeps one shared MMR that the opnodes co-sign, which is next.
+│ 
+│ **Tested:** a new test drives the TUI against a real in-process server. It checks the joined screen in Boomer, Normal and Vim, the join entry in the ledger, the DOWN screen with "retry in…" after the server dies, and that exactly one "link down" entry is written. The full matrix passes, and the race detector is clean on the UI, mock, link and server. There are still no `unsafe` blocks and no new dependencies.
+│ 
+│ **Cleanup notes:**
+│ - The dev server keeps running after you close the window. Its process ID is 98854, so stop it with `kill 98854`.
+│ - Its data is under `go/tmp/server-dev`, which git ignores.
+│ - `go/tmp/link-opnode-2.*` is the demo node's key and join file; delete them when you're done.
+│ 
+│ Want me to commit the LINK view? You'll need to touch the key.
+└─
+
+┌─ PROMPT · 2026-12-18 23:13:42 · James
+│ commit it i am at the key
+└─

@@ -40,13 +40,14 @@ const (
 	TLedger
 	TEon
 	THaystack
+	TLink
 	TSettings
 	nTabs
 )
 
-var tabNames = []string{"DASH", "REACTORS", "RULES", "FILES", "LEDGER", "EON", "HAYSTACK", "SETTINGS"}
-var tabBoomer = []string{"Overview", "Bioreactors", "Rules", "Files", "History log", "Key ceremony", "Recovery drive", "Settings"}
-var tabHotkey = []string{"1", "2", "3", "4", "5", "6", "7", "8"} // pro mode: digits (letters now belong to vim)
+var tabNames = []string{"DASH", "REACTORS", "RULES", "FILES", "LEDGER", "EON", "HAYSTACK", "LINK", "SETTINGS"}
+var tabBoomer = []string{"Overview", "Bioreactors", "Rules", "Files", "History log", "Key ceremony", "Recovery drive", "Server link", "Settings"}
+var tabHotkey = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9"} // pro mode: digits (letters now belong to vim)
 
 // vimKeys: active in ALL modes
 var vimKeys = map[string]string{
@@ -430,6 +431,15 @@ func (m *Model) tabAction(a string) tea.Cmd {
 		}
 	case THaystack:
 		m.hsAction(a)
+	case TLink:
+		if a == "enter" {
+			if m.Sim.Net().Joined {
+				m.Sim.Reconnect()
+				m.say("☍ reconnecting now")
+			} else {
+				m.say("not joined: see the LINK view for how")
+			}
+		}
 	case TSettings:
 		m.settingsAction(a)
 	}

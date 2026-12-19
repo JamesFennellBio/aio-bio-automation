@@ -166,6 +166,7 @@ func (s *Sim) ScanFiles() {
 // Tick = one sample period (250 ms); the file directory is rescanned every 2 s.
 func (s *Sim) Tick() {
 	s.step(true)
+	s.drainLink()
 	if s.scanned++; s.scanned >= 8 {
 		s.scanned = 0
 		s.ScanFiles()
