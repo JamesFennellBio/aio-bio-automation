@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"qslims/internal/crypto/sss"
 	"qslims/internal/mock"
 )
 
@@ -85,6 +87,9 @@ type Model struct {
 	hsStep, hsNeedle int
 	hsPin, hsOracle  bool
 	hsProg           float64
+
+	fileOps  map[string]mock.Event // last real ledger entry per file
+	eonRunes []sss.Rune            // real runes carved from a throwaway demo secret
 }
 
 type tickMsg time.Time
@@ -99,10 +104,10 @@ type persisted struct {
 	Lite                             bool
 }
 
-func New(lite bool, statePath string) *Model {
+func New(lite bool, statePath string, sim *mock.Sim) *Model {
 	th, errs := LoadThemes()
 	m := &Model{
-		Sim: mock.New(), Themes: th, Mode: Normal, Lite: lite, statePath: statePath,
+		Sim: sim, Themes: th, fileOps: map[string]mock.Event{}, Mode: Normal, Lite: lite, statePath: statePath,
 		chaff: 30, dicewords: 7, minWords: 6, hsNeedle: 2, hsPin: true, hsOracle: true,
 		metric: 2,
 	}
@@ -149,6 +154,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		m.tick++
 		m.Sim.Tick()
+		if m.Sim.Err != nil {
+			m.say("✖ ledger: " + m.Sim.Err.Error())
+			m.Sim.Err = nil
+		}
 		m.Sim.Chaff = m.chaff
 		m.eonTick()
 		m.hsTick()
@@ -342,8 +351,12 @@ func (m *Model) tabAction(a string) {
 		}
 	case TFiles:
 		if a == "enter" {
-			m.leaf("open " + mockFiles[m.cursor].name)
-			m.say("opened " + mockFiles[m.cursor].name + " → leaf #" + strconv.Itoa(m.Sim.Leaves))
+			f := mockFiles[m.cursor].name
+			m.Sim.AddLeaf("✎", "file.open "+f)
+			if n := len(m.Sim.Events); n > 0 && m.Sim.Err == nil {
+				m.fileOps[f] = m.Sim.Events[n-1]
+				m.say(fmt.Sprintf("opened %s → sealed as seq %d, leaves #%d+#%d", f, m.Sim.Events[n-1].Seq, m.Sim.Leaves()-1, m.Sim.Leaves()))
+			}
 		}
 	case TRules:
 		if a == "enter" {
@@ -351,10 +364,28 @@ func (m *Model) tabAction(a string) {
 			m.Sim.AddLeaf("⚙", "rule "+r.ID+" pushed to nodes (signed)")
 			m.say("pushed " + r.ID + " to BR-01..04 as switch table")
 		}
+	case TLedger:
+		if a == "enter" {
+			ev := m.Sim.Events
+			i := len(ev) - 1 - m.cursor
+			if i < 0 || i >= len(ev) {
+				return
+			}
+			ok, err := m.Sim.L.VerifyEntry(ev[i].Seq)
+			switch {
+			case err != nil:
+				m.say("✖ proof error: " + err.Error())
+			case ok:
+				m.say(fmt.Sprintf("✓ seq %d: open + cipher leaves PROVEN against root %s", ev[i].Seq, m.Sim.RootHex()[:12]+"…"))
+			default:
+				m.say(fmt.Sprintf("✖ seq %d: INCLUSION PROOF FAILED", ev[i].Seq))
+			}
+		}
 	case TEon:
-		if a == "enter" && m.eonStep == 3 {
+		if a == "enter" && m.eonStep == 3 && m.eonRune < len(m.eonRunes) {
+			r := m.eonRunes[m.eonRune]
 			m.eonRune++
-			m.Sim.AddLeaf("ᚱ", fmt.Sprintf("rune %d delivered to bearer", m.eonRune))
+			m.Sim.AddLeaf("ᚱ", fmt.Sprintf("rune %d → %s · sha256 %s", m.eonRune, r.Bearer, r.Fingerprint()))
 			if m.eonRune >= 5 {
 				m.eonStep = 4
 			}
@@ -454,6 +485,14 @@ func (m *Model) hsAction(a string) {
 func (m *Model) eonTick() {
 	if m.Tab != TEon {
 		return
+	}
+	if m.eonRunes == nil || (m.eonStep == 0 && m.eonChars == 0) {
+		// demo ceremony: a throwaway 32-byte secret, really split 3-of-5.
+		// the fingerprints on screen are the real SHA-256 of each rune.
+		secret := make([]byte, 32)
+		rand.Read(secret)
+		m.eonRunes, _ = sss.Carve(uint32(m.Sim.Eon+1), secret, 3, bearers)
+		clear(secret)
 	}
 	if m.Lite {
 		m.eonChars = 999

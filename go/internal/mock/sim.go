@@ -1,6 +1,8 @@
-// Package mock = fake bioreactors + fake ledger so the UI has something to stare at.
-// NOTHING in here is crypto. the "MMR" is sha256 chained for looks only.
-// real BLAKE3 MMR lands in internal/mmr (phase 1).
+// Package mock = SIMULATED bioreactors so the UI has something to stare at.
+//
+// the reactor numbers are fake. the LEDGER IS REAL: every AddLeaf is a sealed
+// (ML-KEM-768 + X25519) entry in internal/ledger, two BLAKE3 MMR leaves each.
+// peers/consensus don't exist yet (phase 3), so agreement is "this node only".
 package mock
 
 import (
@@ -8,9 +10,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"math/bits"
 	"math/rand/v2"
 	"time"
+
+	"qslims/internal/crypto/hybrid"
+	"qslims/internal/crypto/qhash"
+	"qslims/internal/ledger"
 )
 
 const Hist = 600 // samples kept per metric
@@ -65,10 +70,28 @@ func (r *Reactor) M(key string) *Metric {
 }
 
 type Event struct {
-	At   time.Time
-	Icon string
-	Text string
-	Leaf int
+	At         time.Time
+	Icon       string
+	Text       string
+	Seq        uint64
+	Leaf       uint64 // leaf count right after this entry (what △#n shows)
+	OpenHash   qhash.Sum
+	CipherHash qhash.Sum
+}
+
+// icon ↔ ledger Kind. the Kind is what's stored; the icon is just UI.
+var kinds = map[string]string{
+	"⌨": "ui.local", "⚠": "rule.fire", "⚿": "session.open", "⚙": "rule.push",
+	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault",
+}
+
+func iconFor(kind string) string {
+	for i, k := range kinds {
+		if k == kind {
+			return i
+		}
+	}
+	return "·"
 }
 
 type Rule struct {
@@ -80,10 +103,9 @@ type Sim struct {
 	Reactors []*Reactor
 	Events   []Event
 	Rules    []Rule
-	Leaves   int
-	Root     [32]byte
-	Agree    int
-	Opnodes  int
+	L        *ledger.Ledger
+	Origin   string
+	Err      error // last ledger error, shown by the UI
 	RTT      time.Duration
 	Chaff    int // %
 	Eon      int
@@ -95,7 +117,10 @@ func newMetric(key, name, unit string, lo, hi, target, noise float64) *Metric {
 	return &Metric{Key: key, Name: name, Unit: unit, Lo: lo, Hi: hi, target: target, noise: noise}
 }
 
-func New() *Sim {
+// New starts the reactor sim on top of a real ledger. reader (any recipient
+// key) is used to decrypt recent history back into the event list on startup,
+// which is how events survive hot reloads.
+func New(l *ledger.Ledger, reader *hybrid.PrivateKey) *Sim {
 	mk := func(id, name string, st State, t, ph, do, rpm float64) *Reactor {
 		r := &Reactor{ID: id, Name: name, State: st, LastBeat: time.Now(), O2Valve: 30}
 		r.Metrics = []*Metric{
@@ -121,19 +146,19 @@ func New() *Sim {
 			{ID: "R7", Src: "IF DO < 45 THEN valve.o2 += 5", Compiled: "case 0x07: if do<4500 {o2+=5}"},
 			{ID: "R9", Src: "IF heartbeat.lost > 30s THEN SAFE_STATE", Compiled: "case 0x09: if hb>30 {safe()}"},
 		},
-		Opnodes: 4, Agree: 4, Chaff: 30, Eon: 4, EonName: "The Long Sand",
-		Leaves: 48190,
+		L: l, Origin: "opnode-mock", Chaff: 30, Eon: 4, EonName: "The Long Sand",
 	}
+	s.loadHistory(reader)
 	s.Reactors[1].M("RPM").noise = 0
 	s.Reactors[1].M("RPM").Lo = 0
 	s.Reactors[0].M("DO").target = 38 // BR-01 is suffocating, R7 will save it. drama.
 	// prefill history so graphs aren't empty on boot
 	for i := 0; i < Hist; i++ {
-		s.step(false)
+		s.step(false) // prefill: not live, so no rules fire and nothing is logged
 	}
 	s.Reactors[2].LastBeat = time.Now().Add(-41 * time.Second)
 	s.Reactors[2].Note = "heartbeat lost"
-	s.AddLeaf("⚿", "session open (keyfile)")
+	s.AddLeaf("⚿", "session open (mock · dev keys)")
 	return s
 }
 
@@ -189,38 +214,54 @@ func (s *Sim) fire(id string, r *Reactor, txt string) {
 // Tick = one sample period
 func (s *Sim) Tick() {
 	s.step(true)
-	if rand.IntN(40) == 0 {
-		s.AddLeaf("☍", fmt.Sprintf("opnode-%d co-signed root", 1+rand.IntN(s.Opnodes)))
-	}
 }
 
 // AddLeaf: EVERYTHING goes in the mountain range. even you pressing F3.
+// real ledger append: sealed to every recipient, 2 BLAKE3 leaves.
 func (s *Sim) AddLeaf(icon, text string) {
-	s.Leaves += 2 // open hash + cipher hash, always a pair
-	h := sha256.New()
-	h.Write(s.Root[:])
-	h.Write([]byte(text))
-	copy(s.Root[:], h.Sum(nil))
-	s.Events = append(s.Events, Event{At: time.Now(), Icon: icon, Text: text, Leaf: s.Leaves})
+	kind, ok := kinds[icon]
+	if !ok {
+		kind = "misc"
+	}
+	r, err := s.L.Append(ledger.Entry{Origin: s.Origin, Actor: "operator", Kind: kind, Body: []byte(text)})
+	if err != nil {
+		s.Err = err
+		return
+	}
+	s.push(Event{At: time.Now(), Icon: icon, Text: text, Seq: r.Seq, Leaf: r.Leaves,
+		OpenHash: r.OpenHash, CipherHash: r.CipherHash})
+}
+
+func (s *Sim) push(e Event) {
+	s.Events = append(s.Events, e)
 	if len(s.Events) > 200 {
 		s.Events = s.Events[len(s.Events)-200:]
 	}
 }
 
-func (s *Sim) Peaks() int { return bits.OnesCount(uint(s.Leaves)) }
-
-func (s *Sim) RootHex() string { return hex.EncodeToString(s.Root[:]) }
-
-// PeakHeights: heights of each mountain in the range, tallest first. for the pretty picture.
-func (s *Sim) PeakHeights() []int {
-	var hs []int
-	for b := bits.Len(uint(s.Leaves)) - 1; b >= 0; b-- {
-		if s.Leaves&(1<<b) != 0 {
-			hs = append(hs, b)
-		}
+// loadHistory decrypts the last 200 entries back into the event list.
+func (s *Sim) loadHistory(reader *hybrid.PrivateKey) {
+	n := s.L.Len()
+	from := uint64(0)
+	if n > 200 {
+		from = n - 200
 	}
-	return hs
+	for seq := from; seq < n; seq++ {
+		e, err := s.L.Decrypt(seq, reader)
+		if err != nil {
+			s.Err = fmt.Errorf("history seq %d: %w", seq, err)
+			continue
+		}
+		oh, ch, _ := s.L.Hashes(seq)
+		s.push(Event{At: e.Time.Local(), Icon: iconFor(e.Kind), Text: string(e.Body), Seq: seq,
+			Leaf: 2 * (seq + 1), OpenHash: oh, CipherHash: ch})
+	}
 }
+
+func (s *Sim) Leaves() uint64     { return s.L.Leaves() }
+func (s *Sim) Peaks() int         { return len(s.L.PeakHeights()) }
+func (s *Sim) PeakHeights() []int { return s.L.PeakHeights() }
+func (s *Sim) RootHex() string    { r := s.L.Root(); return r.Hex() }
 
 func FakeHash(seed string) string {
 	h := sha256.Sum256([]byte(seed))

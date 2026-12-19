@@ -219,8 +219,8 @@ func (m *Model) status() string {
 	}
 	sep := s.Bord.Render(" │ ")
 	return s.Acc.Render("△ MMR ") + s.Base.Render(root[:4]+"…"+root[60:]) +
-		s.Dim.Render(fmt.Sprintf(" · %s leaves · %d peaks · ", thou(m.Sim.Leaves), m.Sim.Peaks())) +
-		s.Ok.Render(fmt.Sprintf("✓ %d/%d agree", m.Sim.Agree, m.Sim.Opnodes)) + sep +
+		s.Dim.Render(fmt.Sprintf(" · %s leaves · %d peak%s · ", thou(int(m.Sim.Leaves())), m.Sim.Peaks(), plural(m.Sim.Peaks()))) +
+		s.Warn.Render("⛓ local only") + sep +
 		s.Err.Render(beat) + s.Base.Render(fmt.Sprintf(" UDP %d ms", m.Sim.RTT.Milliseconds())) + sep +
 		s.Base.Render(fmt.Sprintf("≋ chaff %d%%", m.chaff)) + sep +
 		s.Base.Render("⚿ TLS1.3+MLKEM") + sep + pq
@@ -246,7 +246,7 @@ func (m *Model) hint() string {
 	case Vim:
 		r := m.Sim.Reactors[m.sel]
 		l := s.Sel.Render(" NORMAL ") + s.Base.Render(" "+strings.ToLower(tabNames[m.Tab])+" ["+r.ID+"]")
-		rr := s.Dim.Render(fmt.Sprintf("leaf %d  %d,1  All ", m.Sim.Leaves, m.cursor+1))
+		rr := s.Dim.Render(fmt.Sprintf("leaf %d  %d,1  All ", m.Sim.Leaves(), m.cursor+1))
 		return l + s.right(rr, m.w-W(l))
 	}
 	return ""
@@ -774,10 +774,13 @@ func (m *Model) viewFiles(w, h int) Lines {
 			body = append(body, s.Dim.Render(fmt.Sprintf("%3d ", i+1))+s.Base.Render(l))
 		}
 	}
-	h1 := mock.FakeHash(f.name)
-	h2 := mock.FakeHash(f.name + "c")
-	body = append(body, "", s.Dim.Render("blake3(open)   ")+s.Base.Render(h1[:40]+"…"),
-		s.Dim.Render("blake3(cipher) ")+s.Base.Render(h2[:40]+"…  ")+s.Ok.Render("broadcast ✓"))
+	if op, ok := m.fileOps[f.name]; ok {
+		body = append(body, "", s.Dim.Render(fmt.Sprintf("last op: seq %d · leaves #%d+#%d", op.Seq, op.Leaf-1, op.Leaf)),
+			s.Dim.Render("blake3(open)   ")+s.Base.Render(op.OpenHash.Hex()[:40]+"…"),
+			s.Dim.Render("blake3(cipher) ")+s.Base.Render(op.CipherHash.Hex()[:40]+"…  ")+s.Dim.Render("broadcast: phase 3"))
+	} else {
+		body = append(body, "", s.Dim.Render("not opened this session · ⏎ to open (seals a real ledger entry)"))
+	}
 	right := s.Box(Light, s.Bold.Render(f.name), s.Dim.Render(f.kind+" · ro"), body, w-lw, h)
 	return s.HJoin(left, right)
 }
@@ -870,16 +873,17 @@ func (m *Model) viewLedger(w, h int) Lines {
 	}
 	root := m.Sim.RootHex()
 	mount = append(mount, lbl.String(), s.Acc.Render("  ROOT ")+s.Bold.Render(root)+s.Dim.Render("   (bag of peaks, BLAKE3)"))
-	top := s.Box(Heavy, s.Acc.Render("△ MERKLE MOUNTAIN RANGE"), s.Base.Render(fmt.Sprintf("%s leaves · %d peaks", thou(m.Sim.Leaves), m.Sim.Peaks())), mount, w, mh)
+	top := s.Box(Heavy, s.Acc.Render("△ MERKLE MOUNTAIN RANGE"), s.Base.Render(fmt.Sprintf("%s leaves · %d peak%s", thou(int(m.Sim.Leaves())), m.Sim.Peaks(), plural(m.Sim.Peaks()))), mount, w, mh)
 
 	// agreement
 	aw := 44
 	ag := Lines{s.Dim.Render(" node         root          size   sig")}
-	nodes := []string{"server", "opnode-1", "opnode-2", "opnode-3", "opnode-4"}
-	for _, n := range nodes {
-		ag = append(ag, s.Base.Render(fmt.Sprintf(" %-11s  %s…  %6d  ", n, root[:10], m.Sim.Leaves))+s.Ok.Render("✓"))
+	ag = append(ag, s.Bold.Render(fmt.Sprintf(" %-11s  %s…  %6d  ", "this node", root[:10], m.Sim.Leaves()))+s.Ok.Render("✓"))
+	for _, n := range []string{"server", "opnode-1", "opnode-2", "opnode-3"} {
+		ag = append(ag, s.Dim.Render(fmt.Sprintf(" %-11s  %-11s  %6s  ·", n, "offline", "—")))
 	}
-	ag = append(ag, "", s.Ok.Render(" ✓ CONSENSUS ")+s.Dim.Render("5/5 identical roots"), s.Dim.Render(" divergence → ⚠ ALARM + freeze writes"))
+	ag = append(ag, "", s.Warn.Render(" ⛓ LOCAL ONLY ")+s.Dim.Render("no peers until phase 3"),
+		s.Dim.Render(" ⏎ on a leaf = real inclusion proof"))
 	agree := s.Box(Light, s.Bold.Render("AGREEMENT"), "", ag, aw, h-mh)
 
 	// leaves
@@ -888,7 +892,11 @@ func (m *Model) viewLedger(w, h int) Lines {
 	ev := m.Sim.Events
 	for i := len(ev) - 1 - m.cursor; i >= 0 && len(lv) < h-mh-2; i-- {
 		e := ev[i]
-		ho, hc := mock.FakeHash(e.Text+"o"), mock.FakeHash(e.Text+"c")
+		if i == len(ev)-1-m.cursor {
+			lv = append(lv, s.Sel.Render(fmt.Sprintf("▸ #%-6d %s…  %s…  %s %s", e.Leaf, e.OpenHash.Hex()[:12], e.CipherHash.Hex()[:12], e.Icon, e.Text)))
+			continue
+		}
+		ho, hc := e.OpenHash.Hex(), e.CipherHash.Hex()
 		ic := s.Base
 		if e.Icon == "⌨" {
 			ic = s.Dim
@@ -941,6 +949,9 @@ func (m *Model) viewEon(w, h int) Lines {
 		if i == 3 && m.eonStep >= 3 {
 			for r := 0; r < 5; r++ {
 				fp := mock.FakeHash(fmt.Sprintf("rune%d", r))
+				if r < len(m.eonRunes) {
+					fp = m.eonRunes[r].Fingerprint()
+				}
 				line := s.Rune.Render(fmt.Sprintf("        ᚱ rune %d", r+1)) + s.Base.Render(fmt.Sprintf(" → %-12s sha256 %s…%s   ", bearers[r], fp[:4], fp[60:]))
 				switch {
 				case r < m.eonRune:
@@ -1075,7 +1086,7 @@ func (m *Model) viewHaystack(w, h int) Lines {
 			s.center(s.Sel.Render("  ▓▓  "+nn+"  ▓▓  "), in), "",
 			s.Warn.Render(" Memorize it. It will NOT be shown again. Do not write it on the drive."), "",
 			s.Dim.Render(" oracle sha256 ") + s.Base.Render(mock.FakeHash("oracle")[:48]+"…"),
-			s.Dim.Render(" keyslot fingerprint published to ledger △#") + s.Base.Render(fmt.Sprint(m.Sim.Leaves)),
+			s.Dim.Render(" keyslot fingerprint published to ledger △#") + s.Base.Render(fmt.Sprint(m.Sim.Leaves())),
 		}
 	}
 	body = append(body, "", s.right(s.Button(" ◄ Back ", false)+s.blank(2)+s.Button(" Next ► ", true)+s.blank(1), in))
@@ -1190,4 +1201,11 @@ func humanBytes(n int) string {
 func fmtDur(d time.Duration) string {
 	sec := int(d.Seconds())
 	return fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60)
+}
+
+func plural(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }

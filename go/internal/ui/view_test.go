@@ -8,7 +8,26 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
+
+	"qslims/internal/ledger"
+	"qslims/internal/mock"
 )
+
+// a model over a REAL ledger in a temp dir, sync off for speed
+func newTestModel(t testing.TB, lite bool) *Model {
+	dir := t.TempDir()
+	k, err := mock.LoadOrCreateDevKeys(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ledger.Open(dir, k.Sci.Public(), k.Eon.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Sync = false
+	t.Cleanup(func() { l.Close() })
+	return New(lite, "", mock.New(l, k.Sci))
+}
 
 // every tab × every mode × a few sizes: every row must be EXACTLY the terminal width
 // and there must be exactly h rows. otherwise the frame tears and it looks vibecoded.
@@ -18,7 +37,7 @@ func TestFrameIntegrity(t *testing.T) {
 		for md := Boomer; md <= Vim; md++ {
 			for tab := 0; tab < nTabs; tab++ {
 				for _, lite := range []bool{false, true} {
-					m := New(lite, "")
+					m := newTestModel(t, lite)
 					m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
 					m.Mode, m.Tab = md, tab
 					for i := 0; i < 30; i++ { // run some ticks so eon/haystack advance
@@ -55,7 +74,7 @@ func TestDump(t *testing.T) {
 			if md != Normal && tab != TDash {
 				continue
 			}
-			m := New(false, "")
+			m := newTestModel(t, false)
 			m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 			m.Mode, m.Tab = md, tab
 			for i := 0; i < 60; i++ {
@@ -75,7 +94,7 @@ func TestDump(t *testing.T) {
 // regression: bubbletea batches fast-typed runes into one KeyMsg (":q").
 func TestBatchedRunesQuit(t *testing.T) {
 	os.Setenv("QSLIMS_THEME_DIR", t.TempDir())
-	m := New(false, "")
+	m := newTestModel(t, false)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
 	m.Mode = Vim
 	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(":q")})

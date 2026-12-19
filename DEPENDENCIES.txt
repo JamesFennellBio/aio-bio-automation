@@ -19,13 +19,18 @@ GO MODULES — direct
                                                 (already pulled in by lipgloss)
   github.com/muesli/termenv            v0.16    force truecolor for the parchment
                                                 (already pulled in by lipgloss)
-  everything else in go.sum is transitive from the two charm libs.
+  golang.org/x/sys                     v0.50    tty foreground grab (TIOCSPGRP)
+                                                so the mock runs under air.
+                                                Go-team maintained.
+  golang.org/x/crypto                  v0.59.0  argon2 (Argon2id), scrypt (lite),
+                                                chacha20poly1305 (XChaCha20).
+                                                Go-team maintained.
+  lukechampine.com/blake3              v1.5.3   BLAKE3 for MMR + KDF. the only
+                                                3rd-party crypto dep; small,
+                                                pure Go + asm.
+  everything else in go.sum is transitive.
 
-GO MODULES — planned (phase 1+), not yet added
-  golang.org/x/crypto        argon2 (Argon2id), scrypt (lite), chacha20poly1305
-                             (XChaCha20 for vault + UDP). Go-team maintained.
-  lukechampine.com/blake3    BLAKE3 for MMR + KDF. only real 3rd-party crypto
-                             dep; tiny, pure Go + asm.
+GO MODULES — planned, not yet added
   [build tag fido2] github.com/keys-pub/go-libfido2
                              FIDO2 hmac-secret passkeys. needs cgo + system
                              libfido2, so it's OFF by default.
