@@ -1,0 +1,26 @@
+# hot reload for the mock TUI. `make dev` from the repo root.
+# UI state (tab/mode/theme/selection) is saved to tmp/ui-state.json so a
+# rebuild drops you back exactly where you were.
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/qslims-mock ./cmd/qslims-mock"
+  entrypoint = ["./tmp/qslims-mock"]
+  args_bin = ["-state", "./tmp/ui-state.json"]
+  include_ext = ["go", "json"]
+  exclude_dir = ["tmp", "vendor", "testdata"]
+  exclude_regex = ["_test\\.go$"]
+  delay = 250
+  send_interrupt = true   # let bubbletea restore the terminal
+  kill_delay = "400ms"
+  stop_on_error = true    # keep the last good build running if you break it
+
+[log]
+  silent = true           # air chatter would scribble over the TUI
+
+[screen]
+  clear_on_rebuild = true
+
+[misc]
+  clean_on_exit = false

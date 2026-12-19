@@ -1,0 +1,16 @@
+{
+  "name": "solarized-ish",
+  "bg": "#FDF6E3",
+  "fg": "#073642",
+  "dim": "#93A1A1",
+  "accent": "#CB4B16",
+  "border": "#073642",
+  "ok": "#859900",
+  "warn": "#B58900",
+  "err": "#DC322F",
+  "sel_fg": "#FDF6E3",
+  "sel_bg": "#268BD2",
+  "graph": "#6C71C4",
+  "rune": "#B58900",
+  "shadow": "#EEE8D5"
+}

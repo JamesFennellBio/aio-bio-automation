@@ -1,0 +1,6 @@
+bin/
+go/tmp/
+firmware/target/
+*.vault
+*.rune
+haystack-*/

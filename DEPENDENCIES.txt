@@ -1,0 +1,46 @@
+Q-SLIMS · DEPENDENCIES
+======================
+Rule: as few as possible. Stdlib first. Every line here has to justify itself.
+
+TOOLCHAIN (you need these)
+  go 1.27+            all PC-side apps. 1.24+ minimum for crypto/mlkem;
+                      crypto/mldsa needs a recent toolchain (1.27 has it).
+  rust stable         ESP32-C6/C3 firmware (RISC-V: NO espup / Xtensa fork needed)
+    + target riscv32imac-unknown-none-elf   (rustup target add …)
+    + espflash        flashing the boards (cargo install espflash)
+  air                 OPTIONAL, dev only: hot reload for `make dev`
+  make                OPTIONAL: every target is a one-liner you can run by hand
+
+GO MODULES — direct
+  github.com/charmbracelet/bubbletea   v1.3.10  TUI runtime (spec)
+  github.com/charmbracelet/lipgloss    v1.1.0   styling (spec)
+  github.com/charmbracelet/x/ansi      v0.12    ansi-aware width/cut for the
+                                                hand-rolled frames & overlays
+                                                (already pulled in by lipgloss)
+  github.com/muesli/termenv            v0.16    force truecolor for the parchment
+                                                (already pulled in by lipgloss)
+  everything else in go.sum is transitive from the two charm libs.
+
+GO MODULES — planned (phase 1+), not yet added
+  golang.org/x/crypto        argon2 (Argon2id), scrypt (lite), chacha20poly1305
+                             (XChaCha20 for vault + UDP). Go-team maintained.
+  lukechampine.com/blake3    BLAKE3 for MMR + KDF. only real 3rd-party crypto
+                             dep; tiny, pure Go + asm.
+  [build tag fido2] github.com/keys-pub/go-libfido2
+                             FIDO2 hmac-secret passkeys. needs cgo + system
+                             libfido2, so it's OFF by default.
+
+STDLIB DOING THE HEAVY LIFTING (no deps)
+  crypto/tls     TLS 1.3 only, X25519MLKEM768 hybrid key exchange
+  crypto/mlkem   app-level ML-KEM-768 (mixed w/ TLS exporter via BLAKE3 KDF)
+  crypto/mldsa   ML-DSA-65 signatures, behind config `pq_signatures`
+  crypto/sha256  fingerprints, haystack oracle
+  net/http/httputil  the reverse proxy (we wrote it on top of this, no nginx)
+  encoding/json  config + theme files (no toml/yaml dep)
+
+RUST CRATES — planned (firmware, phase 6)
+  esp-hal                    HAL for ESP32-C6/C3
+  ml-kem (RustCrypto)        ML-KEM-768
+  chacha20poly1305           AEAD for sealed UDP
+  blake3 (no_std)            KDF/hash
+  heapless                   fixed-size buffers, no allocator surprises

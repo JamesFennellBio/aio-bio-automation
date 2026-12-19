@@ -34,7 +34,8 @@ specs:
 - allow the import of themes into the system (like setting colors, for the base include a fallout new vegas looking one, fallout 4, templeos (default), DOS-style, matrix green)
 - allow the opening of txt, md, csv files in the system and do normal CRUD stuff but log it into the hash chain whenver ANYTHING happens
 - even local actions should add to the MMR
--
+-make the inerface use a lot of unicode not just ASCII
+- draw out the interface for me vbefore building anything
 
 NEW IDEA BREAK: recovery media called Haystack Drives consisting of a USB drive that includes keyslots which are encrypted with the postimage of a file in the dir, with the dir being 1,000,000+ 32B files of randomness. To decrypt someone would remember the filename and then the system would run 1000x Dal segno of Argon2id[1gb, 16iterations](needlefile||round_counter||PIN|previous_output) where PIN is an optional 3 digit code chosen by user. Whether an oracle is created is up to the user at dir creation where they can select using the in-app recorevy wizard what of these settings they want. ("NOTE: Due to the effects of bit-rot on devices it is reccomended you create an oracle (fingerprint) so recovery can be ensured to be accurate, should you choose to not include the oracle in the device you should hash the directory yourself and store the fingerprint seperately or offline"). Remember these are recovery drives and NOT passkeys so dont worry if it takes minutes-an hour for recovery to complete. The secrets are stored at the top of the drive followed by the SHA256 sum followed by the needles
 
