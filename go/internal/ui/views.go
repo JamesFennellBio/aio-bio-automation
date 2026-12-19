@@ -16,44 +16,138 @@ const minW, minH = 90, 28
 
 func (m *Model) headerH() int {
 	if m.Mode == Boomer {
-		return 8
+		return 9 // 2 rows of big buttons + the mode switch
 	}
 	return 4
 }
 
 const footerH = 5
 
-// ── header + zones (shared so clicks land where things are drawn) ────────────
+// ── header + zones ──────────────────────────────────────────────────────────
+// a header row is a list of segments. drawing AND click zones both come from
+// the same list, so what you click is always what you see.
 
-func (m *Model) tabSeg(i int) (plain string) {
-	on := i == m.Tab
-	switch m.Mode {
-	case Pro:
-		g := "▢"
-		if on {
-			g = "▣"
-		}
-		return fmt.Sprintf("%s%s%s ", tabHotkey[i], g, tabNames[i])
-	case Vim:
-		return fmt.Sprintf(" %d:%s ", i+1, strings.ToLower(tabNames[i]))
-	default:
-		g := "▢"
-		if on {
-			g = "▣"
-		}
-		return fmt.Sprintf("[F%d]%s%s ", i+1, g, tabNames[i])
-	}
+type segKind int
+
+const (
+	segText segKind = iota // plain ink
+	segDim                 // faded
+	segKey                 // gold key hint like F1
+	segOn                  // active: gold-filled pill
+	segOff                 // inactive, clickable
+	segJoin                // connector between mode stages
+)
+
+type seg struct {
+	text string
+	kind segKind
+	act  string // click action, "" = not clickable
 }
 
-func (m *Model) modeSegs() []string {
-	out := []string{}
-	for i, n := range modeNames {
-		if Mode(i) == m.Mode {
-			n = "▶" + n
-		}
-		out = append(out, n)
+var tabNice = []string{"Dashboard", "Reactors", "Rules", "Files", "Ledger", "Eon", "Haystack", "Settings"}
+var modeNice = []string{"Boomer", "Guided", "Normal", "Pro", "I UsE vIm bTw"}
+var stageNum = []string{"①", "②", "③", "④", "⑤"}
+
+func segsW(ss []seg) int {
+	n := 0
+	for _, x := range ss {
+		n += W(x.text)
 	}
-	return out
+	return n
+}
+
+func (m *Model) tabSegs(in int) []seg {
+	build := func(compact bool) []seg {
+		var out []seg
+		for i := 0; i < nTabs; i++ {
+			name := tabNice[i]
+			if compact {
+				name = tabNames[i]
+			}
+			act := fmt.Sprintf("tab:%d", i+1)
+			key := fmt.Sprintf("F%d", i+1)
+			switch m.Mode {
+			case Pro:
+				key = tabHotkey[i]
+			case Vim:
+				key = fmt.Sprint(i + 1)
+				name = strings.ToLower(name)
+			}
+			if i == m.Tab {
+				out = append(out, seg{" " + key + " " + name + " ", segOn, act})
+			} else {
+				out = append(out, seg{" " + key, segKey, act}, seg{" " + name + " ", segOff, act})
+			}
+			if i < nTabs-1 {
+				out = append(out, seg{"│", segDim, ""})
+			}
+		}
+		return out
+	}
+	if t := build(false); segsW(t) <= in {
+		return t
+	}
+	return build(true)
+}
+
+// the 5-stage switch: ① Boomer ━ ② Guided ━ ③ Normal ━ ④ Pro ━ ⑤ I UsE vIm bTw
+func (m *Model) modeSwitch(in int) []seg {
+	build := func(join string) []seg {
+		out := []seg{{" MODE ", segDim, ""}, {"F9", segKey, "mode"}, {"  ", segText, ""}}
+		for i, n := range modeNice {
+			act := fmt.Sprintf("mode:%d", i)
+			if Mode(i) == m.Mode {
+				out = append(out, seg{" " + stageNum[i] + " " + n + " ", segOn, act})
+			} else {
+				out = append(out, seg{" " + stageNum[i] + " " + n + " ", segOff, act})
+			}
+			if i < 4 {
+				out = append(out, seg{join, segJoin, ""})
+			}
+		}
+		return out
+	}
+	if t := build("━━"); segsW(t) <= in-26 {
+		return t
+	}
+	return build("")
+}
+
+func (m *Model) themeSegs() []seg {
+	return []seg{{"THEME ", segDim, ""}, {"F10", segKey, "theme"}, {" ‹" + m.S.T.Name + "›", segOff, "theme"}}
+}
+
+func (m *Model) renderSegs(ss []seg) string {
+	s := m.S
+	var b strings.Builder
+	for _, x := range ss {
+		switch x.kind {
+		case segText, segOff:
+			b.WriteString(s.Base.Render(x.text))
+		case segDim:
+			b.WriteString(s.Dim.Render(x.text))
+		case segKey:
+			b.WriteString(s.Key.Render(x.text))
+		case segOn:
+			b.WriteString(s.Pill.Render(x.text))
+		case segJoin:
+			b.WriteString(s.Gold.Render(x.text))
+		}
+	}
+	return b.String()
+}
+
+func segZones(ss []seg, x0, y int) []zone {
+	var z []zone
+	x := x0
+	for _, s := range ss {
+		w := W(s.text)
+		if s.act != "" {
+			z = append(z, zone{x, x + w, y, s.act})
+		}
+		x += w
+	}
+	return z
 }
 
 func (m *Model) zones() []zone {
@@ -67,39 +161,31 @@ func (m *Model) zones() []zone {
 				z = append(z, zone{1 + c*bw, 1 + (c+1)*bw, r*3 + dy, fmt.Sprintf("tab:%d", i+1)})
 			}
 		}
+		z = append(z, segZones(m.modeSwitch(in), 1, 7)...)
+		th := m.themeSegs()
+		z = append(z, segZones(th, 1+in-segsW(th), 7)...)
 		return z
 	}
-	x := 1
-	for i := 0; i < nTabs; i++ {
-		w := W(m.tabSeg(i))
-		z = append(z, zone{x, x + w, 1, fmt.Sprintf("tab:%d", i+1)})
-		x += w
-	}
-	// mode selector, right aligned on row 2
-	segs := m.modeSegs()
-	total := W("MODE ⟦") + W("⟧") + len(segs) - 1
-	for _, s := range segs {
-		total += W(s)
-	}
-	thm := "  THEME ‹" + m.S.T.Name + "›"
-	x = 1 + in - total - W(thm)
-	x += W("MODE ⟦")
-	for i, s := range segs {
-		z = append(z, zone{x, x + W(s), 2, fmt.Sprintf("mode:%d", i)})
-		x += W(s) + 1
-	}
-	x += W("⟧")
-	z = append(z, zone{x, x + W(thm), 2, "theme"})
+	z = append(z, segZones(m.tabSegs(in), 1, 1)...)
+	z = append(z, segZones(m.modeSwitch(in), 1, 2)...)
+	th := m.themeSegs()
+	z = append(z, segZones(th, 1+in-segsW(th), 2)...)
 	return z
 }
 
 func (m *Model) header() Lines {
 	s := m.S
 	in := m.w - 2
-	title := s.Acc.Render("Q-SLIMS")
+	title := s.Gold.Render("✦ ") + s.Acc.Render("Q-SLIMS") + s.Gold.Render(" ✦")
 	clock := time.Now().Format("2006-01-02 15:04:05")
 	eon := fmt.Sprintf("EON %s ☾ %q", roman(m.Sim.Eon), m.Sim.EonName)
-	rt := s.Bold.Render(eon) + s.Bord.Render("╞═╡") + s.Base.Render(clock)
+	rt := s.Rune.Render(eon) + s.Bord.Render(" · ") + s.Base.Render(clock)
+	th := m.renderSegs(m.themeSegs())
+	modeRow := m.renderSegs(m.modeSwitch(in))
+	if m.Lite {
+		modeRow += s.Warn.Render("  ◌ LITE")
+	}
+	modeRow = s.fit(modeRow, in-W(th)) + th
 	if m.Mode == Boomer {
 		bw := in / 4
 		var rows Lines
@@ -112,40 +198,10 @@ func (m *Model) header() Lines {
 			bs = append(bs, Lines{s.blank(in - 4*bw), s.blank(in - 4*bw), s.blank(in - 4*bw)})
 			rows = append(rows, s.HJoin(bs...)...)
 		}
-		return s.Box(Heavy, title, s.Base.Render(clock), rows, m.w, 8)
+		rows = append(rows, modeRow)
+		return s.Box(Heavy, title, s.Base.Render(clock), rows, m.w, 9)
 	}
-	var tabs strings.Builder
-	for i := 0; i < nTabs; i++ {
-		seg := m.tabSeg(i)
-		switch {
-		case i == m.Tab && m.Mode == Vim:
-			tabs.WriteString(s.Sel.Render(seg))
-		case i == m.Tab:
-			tabs.WriteString(s.Acc.Render(seg))
-		default:
-			tabs.WriteString(s.Base.Render(seg))
-		}
-	}
-	var ms strings.Builder
-	ms.WriteString(s.Dim.Render("MODE ") + s.Bord.Render("⟦"))
-	for i, seg := range m.modeSegs() {
-		if i > 0 {
-			ms.WriteString(s.Bord.Render("│"))
-		}
-		if Mode(i) == m.Mode {
-			ms.WriteString(s.Sel.Render(seg))
-		} else {
-			ms.WriteString(s.Base.Render(seg))
-		}
-	}
-	ms.WriteString(s.Bord.Render("⟧"))
-	ms.WriteString(s.Dim.Render("  THEME ") + s.Bord.Render("‹") + s.Bold.Render(m.S.T.Name) + s.Bord.Render("›"))
-	left := ""
-	if m.Lite {
-		left = s.Warn.Render(" ◌ LITE BUILD")
-	}
-	row2 := left + s.right(ms.String(), in-W(left))
-	return s.Box(Heavy, title, rt, Lines{tabs.String(), row2}, m.w, 4)
+	return s.Box(Heavy, title, rt, Lines{m.renderSegs(m.tabSegs(in)), modeRow}, m.w, 4)
 }
 
 // ── footer: ticker + status + hint/cmd line ─────────────────────────────────
@@ -236,13 +292,14 @@ func (m *Model) hint() string {
 	}
 	switch m.Mode {
 	case Boomer:
-		return s.Bold.Render(" Press a NUMBER (1 to 8) or click a big button.  Press Q to leave.  Want it to look different? Press 8 (Settings).")
+		return s.Bold.Render(" Press a NUMBER (1 to 8) or click a big button.  Press Q to leave.  ") +
+			s.Key.Render("Too simple? ") + s.Base.Render("Click ② Guided or ③ Normal up top (or press F9).")
 	case Guided:
 		return s.Acc.Render(" ➜ NEXT: ") + s.Base.Render(m.guide())
 	case Normal:
-		return s.Dim.Render(" F1–F8 views · Tab next · ↑↓ select · ←→ metric · Enter open · F9 mode · F10 theme · q quit")
+		return m.keyLine([][2]string{{"Tab", "next view"}, {"⇧Tab", "prev"}, {"F9", "mode"}, {"F10", "theme"}, {"q", "quit"}})
 	case Pro:
-		return s.Dim.Render(" d r u f l e h s views · ^P palette · [ ] metric · t theme · m mode · x lite · q quit")
+		return m.keyLine([][2]string{{"d r u f l e h s", "views"}, {"^P", "palette"}, {"t", "theme"}, {"m", "mode"}, {"x", "lite"}, {"q", "quit"}})
 	case Vim:
 		r := m.Sim.Reactors[m.sel]
 		l := s.Sel.Render(" NORMAL ") + s.Base.Render(" "+strings.ToLower(tabNames[m.Tab])+" ["+r.ID+"]")
@@ -250,6 +307,32 @@ func (m *Model) hint() string {
 		return l + s.right(rr, m.w-W(l))
 	}
 	return ""
+}
+
+// per-view keys: what you can do RIGHT HERE. shown first, in gold.
+var viewKeys = [][][2]string{
+	TDash:     {{"↑↓", "reactor"}, {"←→", "metric"}, {"⏎", "open reactor"}},
+	TReactors: {{"↑↓", "reactor"}, {"←→", "metric"}},
+	TRules:    {{"↑↓", "rule"}, {"⏎", "push to nodes"}},
+	TFiles:    {{"↑↓", "file"}, {"⏎", "open (sealed to ledger)"}},
+	TLedger:   {{"↑↓", "leaf"}, {"⏎", "prove inclusion"}},
+	TEon:      {{"⏎", "hand over rune"}},
+	THaystack: {{"↑↓", "option"}, {"␣", "toggle"}, {"⏎", "next"}, {"⌫", "back"}},
+	TSettings: {{"↑↓", "setting"}, {"←→", "change"}},
+}
+
+// keyLine: "◆ Ledger  ↑↓ leaf · ⏎ prove inclusion  │  Tab next view · …"
+func (m *Model) keyLine(global [][2]string) string {
+	s := m.S
+	pair := func(ps [][2]string) string {
+		var parts []string
+		for _, p := range ps {
+			parts = append(parts, s.Key.Render(p[0])+s.Base.Render(" "+p[1]))
+		}
+		return strings.Join(parts, s.Dim.Render(" · "))
+	}
+	return s.Gold.Render(" ◆ ") + s.Bold.Render(tabNice[m.Tab]) + s.Base.Render("  ") + pair(viewKeys[m.Tab]) +
+		s.Gold.Render("   │   ") + pair(global)
 }
 
 // guided mode: tell them what a sane person would do next
@@ -292,10 +375,10 @@ func (m *Model) View() string {
 	if m.w == 0 {
 		return "summoning…"
 	}
-	if m.w < minW || m.h < minH {
+	if m.termW < minW || m.h < minH {
 		msg := Lines{
 			s.Err.Render("✖ TERMINAL TOO SMALL"),
-			s.Base.Render(fmt.Sprintf("have %d×%d · need ≥ %d×%d", m.w, m.h, minW, minH)),
+			s.Base.Render(fmt.Sprintf("have %d×%d · need ≥ %d×%d", m.termW, m.h, minW, minH)),
 			s.Dim.Render("(or make the font smaller, we're not your mom)"),
 		}
 		var out []string
@@ -304,7 +387,7 @@ func (m *Model) View() string {
 			if j := i - m.h/2 + 1; j >= 0 && j < len(msg) {
 				l = msg[j]
 			}
-			out = append(out, s.center(l, m.w))
+			out = append(out, s.center(l, m.termW))
 		}
 		return strings.Join(out, "\n")
 	}
@@ -340,6 +423,13 @@ func (m *Model) View() string {
 		body = s.overlay(body, m.paletteBox(), (m.w-50)/2, 1)
 	}
 	all := VJoin(m.header(), body, m.footer())
+	if m.edgeW > 0 {
+		// paper grain down both edges: a slightly darker, irregular fibre
+		for i, l := range all {
+			g := []string{"░", "░", "▒", "░", "░", "░", "▒", "░", "░"}
+			all[i] = s.Grain.Render(g[(i*5)%len(g)]) + l + s.Grain.Render(g[(i*3+2)%len(g)])
+		}
+	}
 	return strings.Join(all, "\n")
 }
 
@@ -616,7 +706,7 @@ func (m *Model) viewReactors(w, h int) Lines {
 		}
 	}
 	r := m.Sim.Reactors[m.sel]
-	list = append(list, "", s.Dim.Render(" O₂ valve"), " "+s.Bar(r.O2Valve/100, lw-9)+s.Base.Render(fmt.Sprintf(" %3.0f%%", r.O2Valve)),
+	list = append(list, "", s.Dim.Render(" O₂ valve"), s.Base.Render(" ")+s.Bar(r.O2Valve/100, lw-9)+s.Base.Render(fmt.Sprintf(" %3.0f%%", r.O2Valve)),
 		"", s.Dim.Render(" firmware  qslims-node 0.1"), s.Dim.Render(" chip      ESP32-C6"), s.Dim.Render(" rules     table v17 ✓sig"))
 	left := s.Box(Heavy, s.Bold.Render("NODES"), "", list, lw, h)
 	rw := w - lw
@@ -1103,22 +1193,28 @@ func (m *Model) viewHaystack(w, h int) Lines {
 func (m *Model) viewSettings(w, h int) Lines {
 	s := m.S
 	lw := min(w, 74)
-	vals := []string{
-		"‹ " + m.Mode.String() + " ›",
-		"‹ " + m.S.T.Name + " ›  " + m.swatch(),
-		s.Bar(float64(m.chaff)/90, 18) + fmt.Sprintf(" %d%%", m.chaff),
-		fmt.Sprintf("‹ %d words ›  min %d (group: sysadmin)", m.dicewords, m.minWords),
-		onoff(m.Lite),
-		onoff(m.pqSig) + "  (ML-KEM is always on)",
-		ThemeDir(),
+	// each value is styled ONCE, in pieces. wrapping already-styled text in
+	// another Render() resets the background mid-line (holes in the parchment).
+	vals := []func(st lipgloss.Style) string{
+		func(st lipgloss.Style) string { return st.Render("‹ " + m.Mode.String() + " ›") },
+		func(st lipgloss.Style) string { return st.Render("‹ "+m.S.T.Name+" ›  ") + m.swatch() },
+		func(st lipgloss.Style) string {
+			return s.Bar(float64(m.chaff)/90, 18) + st.Render(fmt.Sprintf(" %d%%", m.chaff))
+		},
+		func(st lipgloss.Style) string {
+			return st.Render(fmt.Sprintf("‹ %d words ›  min %d (group: sysadmin)", m.dicewords, m.minWords))
+		},
+		func(st lipgloss.Style) string { return st.Render(onoff(m.Lite)) },
+		func(st lipgloss.Style) string { return st.Render(onoff(m.pqSig) + "  (ML-KEM is always on)") },
+		func(st lipgloss.Style) string { return st.Render(ThemeDir()) },
 	}
 	var body Lines
 	for i, r := range settingRows {
 		lbl := fmt.Sprintf(" %-26s", r)
 		if i == m.cursor {
-			body = append(body, s.Sel.Render(lbl)+s.Base.Render(" ")+s.Bold.Render(vals[i]))
+			body = append(body, s.Sel.Render(lbl)+s.Base.Render(" ")+vals[i](s.Bold))
 		} else {
-			body = append(body, s.Base.Render(lbl)+s.Base.Render(" ")+s.Base.Render(vals[i]))
+			body = append(body, s.Base.Render(lbl)+s.Base.Render(" ")+vals[i](s.Base))
 		}
 	}
 	sample := []string{"ravioli", "unbolted", "crisping", "tadpole", "overreach", "gauze", "stinger", "mammal"}

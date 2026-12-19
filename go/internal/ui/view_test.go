@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 
 	"qslims/internal/ledger"
 	"qslims/internal/mock"
@@ -68,7 +70,14 @@ func TestDump(t *testing.T) {
 		t.Skip()
 	}
 	os.Setenv("QSLIMS_THEME_DIR", t.TempDir())
+	if os.Getenv("QSLIMS_DUMP_ANSI") != "" {
+		lipgloss.SetColorProfile(termenv.TrueColor)
+	}
 	w, h := 120, 40
+	if os.Getenv("QSLIMS_DUMP_W") != "" {
+		fmt.Sscan(os.Getenv("QSLIMS_DUMP_W"), &w)
+		fmt.Sscan(os.Getenv("QSLIMS_DUMP_H"), &h)
+	}
 	for _, md := range []Mode{Normal, Boomer, Guided, Pro, Vim} {
 		for tab := 0; tab < nTabs; tab++ {
 			if md != Normal && tab != TDash {
@@ -85,6 +94,12 @@ func TestDump(t *testing.T) {
 			}
 			if tab == THaystack {
 				m.hsStep = 1
+			}
+			if dir := os.Getenv("QSLIMS_DUMP_ANSI"); dir != "" {
+				// raw truecolor frames, one file per screen (for the PNG renderer)
+				name := fmt.Sprintf("%s/%s-%s.ans", dir, strings.ReplaceAll(md.String(), " ", ""), tabNames[tab])
+				os.WriteFile(name, []byte(m.View()), 0o644)
+				continue
 			}
 			fmt.Printf("\n━━━ %s · %s ━━━\n%s\n", md, tabNames[tab], ansi.Strip(m.View()))
 		}

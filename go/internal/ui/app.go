@@ -60,7 +60,9 @@ type Model struct {
 	Tab    int
 	Lite   bool
 
-	w, h      int
+	w, h      int // w = CONTENT width (terminal minus paper edges)
+	termW     int
+	edgeW     int
 	sel       int // selected reactor
 	metric    int // selected metric index for the big plot
 	tick      int
@@ -130,6 +132,16 @@ func New(lite bool, statePath string, sim *mock.Sim) *Model {
 	return m
 }
 
+// relayout: themes with an Edge colour get a 1-col paper grain on each side,
+// if the terminal is wide enough to spare it.
+func (m *Model) relayout() {
+	m.edgeW = 0
+	if m.S.T.Edge != "" && m.termW >= minW+2 {
+		m.edgeW = 1
+	}
+	m.w = m.termW - 2*m.edgeW
+}
+
 func (m *Model) save() {
 	if m.statePath == "" {
 		return
@@ -150,7 +162,8 @@ func (m *Model) Init() tea.Cmd { return doTick() }
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.w, m.h = msg.Width, msg.Height
+		m.termW, m.h = msg.Width, msg.Height
+		m.relayout()
 	case tickMsg:
 		m.tick++
 		m.Sim.Tick()
@@ -201,6 +214,7 @@ func (m *Model) setMode(md Mode) {
 func (m *Model) setTheme(i int) {
 	m.ThemeI = (i + len(m.Themes)) % len(m.Themes)
 	m.S = NewSty(m.Themes[m.ThemeI])
+	m.relayout()
 	m.leaf("theme → " + m.Themes[m.ThemeI].Name)
 }
 
@@ -667,6 +681,7 @@ func (m *Model) mouse(e tea.MouseMsg) tea.Cmd {
 	if m.Mode == Vim {
 		return nil // real ones don't use the mouse
 	}
+	e.X -= m.edgeW
 	for _, z := range m.zones() {
 		if e.Y == z.y && e.X >= z.x0 && e.X < z.x1 {
 			cmd := m.do(z.act)

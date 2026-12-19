@@ -59,7 +59,7 @@ const (
 var boxGlyph = map[BoxKind][8]string{
 	//      tl   tr   bl   br   h    v    tL   tR   (title brackets)
 	Heavy: {"╔", "╗", "╚", "╝", "═", "║", "╡", "╞"},
-	Light: {"┌", "┐", "└", "┘", "─", "│", "┤", "├"},
+	Light: {"╭", "╮", "╰", "╯", "─", "│", "┤", "├"},
 	Thick: {"┏", "┓", "┗", "┛", "━", "┃", "┫", "┣"},
 }
 
@@ -72,6 +72,9 @@ func (s Sty) Box(k BoxKind, title, rtitle string, body Lines, w, h int) Lines {
 	g := boxGlyph[k]
 	in := w - 2
 	b := s.Bord
+	if k == Heavy {
+		b = s.Frame // focused / important panes get the gold-leaf frame
+	}
 	top := g[0] + g[4]
 	used := 2
 	if title != "" {
@@ -158,7 +161,7 @@ func (s Sty) BigButton(label string, w int, sel bool) Lines {
 	k := Light
 	st := s.Bold
 	if sel {
-		k = Thick
+		k = Heavy // gold-leaf frame, same as every focused pane
 		st = s.Acc
 	}
 	return s.Box(k, "", "", Lines{s.center(st.Render(label), w-2)}, w, 3)

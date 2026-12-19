@@ -15,26 +15,30 @@ import (
 
 type Theme struct {
 	Name   string `json:"name"`
-	Bg     string `json:"bg"`     // the parchment
-	Fg     string `json:"fg"`     // the ink
-	Dim    string `json:"dim"`    // faded ink
-	Accent string `json:"accent"` // headings / selected
-	Border string `json:"border"` // harsh lines
-	Ok     string `json:"ok"`     // ✓
-	Warn   string `json:"warn"`   // ⚠
-	Err    string `json:"err"`    // ✖
-	SelFg  string `json:"sel_fg"` // inverted selection
-	SelBg  string `json:"sel_bg"` //
-	Graph  string `json:"graph"`  // braille ink
-	Rune   string `json:"rune"`   // eon ceremony gold-ish
-	Shadow string `json:"shadow"` // optional drop-shadow glyph colour
+	Bg     string `json:"bg"`      // the parchment
+	Fg     string `json:"fg"`      // the ink
+	Dim    string `json:"dim"`     // faded ink
+	Accent string `json:"accent"`  // headings / selected
+	Border string `json:"border"`  // harsh lines
+	Ok     string `json:"ok"`      // ✓
+	Warn   string `json:"warn"`    // ⚠
+	Err    string `json:"err"`     // ✖
+	SelFg  string `json:"sel_fg"`  // inverted selection
+	SelBg  string `json:"sel_bg"`  //
+	Graph  string `json:"graph"`   // braille ink
+	Rune   string `json:"rune"`    // eon ceremony gold-ish
+	Shadow string `json:"shadow"`  // optional drop-shadow glyph colour
+	Gold   string `json:"gold"`    // ornaments, active pills, key hints (default: accent)
+	PillFg string `json:"pill_fg"` // text on a gold pill (default: bg)
+	Edge   string `json:"edge"`    // paper-grain colour for the screen edges ("" = none)
 }
 
 var Builtin = []Theme{
-	{ // default. parchment + VGA blue. Terry would approve (we hope)
-		Name: "templeos", Bg: "#F2E8CF", Fg: "#0000AA", Dim: "#5555AA", Accent: "#AA0000",
-		Border: "#0000AA", Ok: "#00AA00", Warn: "#AA5500", Err: "#AA0000",
-		SelFg: "#F2E8CF", SelBg: "#0000AA", Graph: "#AA00AA", Rune: "#8B5A00", Shadow: "#C9BC9C",
+	{ // default. aged parchment, navy ink, gold leaf. Terry would approve (we hope)
+		Name: "templeos", Bg: "#F1E4C3", Fg: "#1C2E6B", Dim: "#77705E", Accent: "#8A6508",
+		Border: "#24357A", Ok: "#2E6B2E", Warn: "#A8520A", Err: "#9E1F14",
+		SelFg: "#F6DC86", SelBg: "#1C2E6B", Graph: "#6B3A8C", Rune: "#8A6508", Shadow: "#D9C79D",
+		Gold: "#B8860B", PillFg: "#1C2E6B", Edge: "#D8C496",
 	},
 	{
 		Name: "dos", Bg: "#0000AA", Fg: "#AAAAAA", Dim: "#5555FF", Accent: "#FFFF55",
@@ -98,12 +102,30 @@ type Sty struct {
 	T                                      Theme
 	Base, Dim, Acc, Bord, Ok, Warn, Err    lipgloss.Style
 	Sel, Graph, Rune, Bold, Shadow, Banner lipgloss.Style
+	Gold, Key, Pill, Grain, Frame          lipgloss.Style
 }
 
 func NewSty(t Theme) Sty {
 	c := func(h string) lipgloss.Color { return lipgloss.Color(h) }
 	b := lipgloss.NewStyle().Background(c(t.Bg)).Foreground(c(t.Fg))
+	gold := t.Gold
+	if gold == "" {
+		gold = t.Accent
+	}
+	pillFg := t.PillFg
+	if pillFg == "" {
+		pillFg = t.Bg
+	}
+	edge := t.Edge
+	if edge == "" {
+		edge = t.Bg
+	}
 	return Sty{
+		Gold:   b.Foreground(c(gold)),
+		Frame:  b.Foreground(c(gold)).Bold(true),
+		Key:    b.Foreground(c(t.Accent)).Bold(true),
+		Pill:   lipgloss.NewStyle().Background(c(gold)).Foreground(c(pillFg)).Bold(true),
+		Grain:  b.Foreground(c(edge)),
 		T:      t,
 		Base:   b,
 		Dim:    b.Foreground(c(t.Dim)),
