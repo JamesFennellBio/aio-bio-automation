@@ -22,6 +22,7 @@ response by the Stop hook in `.claude/settings.json` → `go/cmd/chatlog`).
 ## Layout
 ```
 go/cmd/qslims-mock     opnode TUI: SIMULATED reactors, REAL ledger/rules/files/vault/eon
+go/cmd/qslims-server   init | enroll | bundle | revoke | nodes | run | ping (proxy + server, one binary)
 go/cmd/qslims-altar    airgapped Eon Ceremony: ceremony | verify | recover (-ledger)
 go/cmd/chatlog         builds docs/CHATLOG.txt from ~/.claude session JSONL
 go/internal/crypto     qhash (BLAKE3 fast / SHA-256 secure / BLAKE3-KDF), pw (Argon2id 1 GiB t=4;
@@ -36,6 +37,15 @@ go/internal/rules      DSL → 13-byte fixed-point bytecode "QRUL" table → VM 
 go/internal/vault      LUKS-style: MK + 32 keyslots, per-object STREAM XChaCha20-Poly1305
 go/internal/files      Store interface: Plain dir | Vaulted (RAM-fs checkout for $EDITOR)
 go/internal/flock      one writer per ledger/vault
+go/internal/pki        own CA (Ed25519 | ML-DSA-65); nodes PIN it via the join bundle
+go/internal/transport  TLS 1.3 + X25519MLKEM768 only; app handshake (2nd ML-KEM+X25519 ⊕ TLS
+                       exporter via BLAKE3-KDF, transcript signed both ways); 512-B sealed UDP
+                       (ChaCha20-Poly1305, replay window, chaff); framing; Params/Bundle/NodeStatus
+go/internal/proxy      front door: PQ-only TLS, per-IP/total caps, handshake deadline, ALPN
+                       qslims/1 → server, http/1.1 → optional upstream (ReverseProxy)
+go/internal/server     enrolment (nodes.json), sessions, UDP heartbeats → FAULT, chaff
+                       replies, signed root reports + agreement, SIGHUP reload
+go/internal/link       node side: Dial(bundle, key), Run (heartbeat+chaff), ReportRoot, Status
 go/internal/mock       reactor sim + glue (rulesim, filesim, vaultsim, devkeys)
 go/internal/ui         TUI: app.go (keys/actions), views*.go, vault_ui.go, actions_real.go
 go/internal/tty        /dev/tty + TIOCSPGRP foreground (needed under air)
@@ -65,6 +75,14 @@ Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `ru
 - The sim's DO wave swings ±7: tests pin readings instead of assuming R7 fires.
 - Argon2id 1 GiB slot ≈ 1.1 s here; scrypt lite ≈ 0.33 s. KDFs run off the UI thread.
 
+## Status (2026-12-19) — phase 3 transport/server/proxy built, NOT yet committed
+Phase 3 done so far: PKI, PQ TLS, app handshake, sealed UDP + chaff, proxy, server,
+link, qslims-server CLI; e2e test (2 nodes, FAULT/recover, root divergence, refusals,
+HTTP side) + real-binary smoke test. Server events → server ledger sealed to PK_EON
+(DIR/eon/ manifest, else refuses unless -insecure-dev-eon). Not yet: opnode UI wired to
+a real link (footer ♥ UDP/chaff are still simulated — DRAW IT FIRST), MMR co-signing,
+20 GB log rings, admin over the control channel, h2 on the HTTP side.
+
 ## Status (2026-12-18, end of day 1) — 6 signed commits on qslims/phase-0-ui
 Done: phase 0 UI + mockups + hot reload; phase 1 crypto core + ledger; gold parchment
 theme + visible 5-stage mode switch; Altar program (real ceremony, verify, recover,
@@ -79,9 +97,8 @@ Open items:
   move the cursor); likely the stale pre-restart window. Re-check if James reports again.
 - Dev data: `go/tmp/files.plaintext-imported-*` (James to check & delete);
   `go/tmp/ledger/ledger.qlog.corrupt-*` holds 120 KB cut by salvage (two-writer incident).
-- Next: phase 3 server + own reverse proxy (TLS 1.3 only, X25519MLKEM768), sealed UDP
-  heartbeat/telemetry with configurable chaff, app-level ML-KEM mixed with TLS exporter
-  via BLAKE3-KDF, 20 GB PK_EON-wrapped log rings per scientist, MMR co-signing by opnodes.
+- Next: opnode ↔ server link in the TUI (-join bundle), server-sequenced MMR co-signed
+  by opnodes, 20 GB PK_EON-wrapped log rings per scientist.
 - Later: ESP32-C6 Rust firmware running the QRUL table (list every `unsafe`), FIDO2
   (build tag, cgo), haystack drives (1M needles, 1000× Argon2id 1 GiB t=16, oracle NOTE),
   real opnode binary (prompted unlock instead of dev keyfile), batching UI ledger entries

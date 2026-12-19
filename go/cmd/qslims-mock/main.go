@@ -17,7 +17,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -49,27 +48,6 @@ func main() {
 }
 
 // NewestManifest: the highest-numbered manifest in dir. a bad one is an error, never skipped.
-func newestManifest(dir string) (*eon.Manifest, string, error) {
-	ps, _ := filepath.Glob(filepath.Join(dir, "eon-*.public.json"))
-	type found struct {
-		m *eon.Manifest
-		p string
-	}
-	var fs []found
-	for _, p := range ps {
-		m, err := eon.Load(p)
-		if err != nil {
-			return nil, "", err
-		}
-		fs = append(fs, found{m, p})
-	}
-	if len(fs) == 0 {
-		return nil, "", nil
-	}
-	sort.Slice(fs, func(i, j int) bool { return fs[i].m.Eon > fs[j].m.Eon })
-	return fs[0].m, fs[0].p, nil
-}
-
 func dataDir(state, data string) string {
 	switch {
 	case data != "":
@@ -126,7 +104,7 @@ func run(lite bool, state, data, manPath string) error {
 		man, err = eon.Load(manPath)
 	} else {
 		os.MkdirAll(filepath.Join(data, "eon"), 0o700)
-		man, manPath, err = newestManifest(filepath.Join(data, "eon"))
+		man, manPath, err = eon.Newest(filepath.Join(data, "eon"))
 	}
 	if err != nil {
 		return err

@@ -23,7 +23,8 @@ GO MODULES — direct
                                                 so the mock runs under air.
                                                 Go-team maintained.
   golang.org/x/crypto                  v0.59.0  argon2 (Argon2id), scrypt (lite),
-                                                chacha20poly1305 (XChaCha20).
+                                                chacha20poly1305 (XChaCha20 vault,
+                                                ChaCha20 sealed UDP).
                                                 Go-team maintained.
   lukechampine.com/blake3              v1.5.3   BLAKE3 for MMR + KDF. the only
                                                 3rd-party crypto dep; small,
@@ -46,6 +47,8 @@ STDLIB DOING THE HEAVY LIFTING (no deps)
   crypto/mlkem   app-level ML-KEM-768 (mixed w/ TLS exporter via BLAKE3 KDF)
   crypto/mldsa   ML-DSA-65 signatures, behind config `pq_signatures`
   crypto/sha256  fingerprints, haystack oracle
+  crypto/x509    our own CA + leaf (Ed25519 or ML-DSA-65 certs), pinned
+  net/http/httputil  the reverse proxy's HTTP side (phase 3: no proxy dep)
   net/http/httputil  the reverse proxy (we wrote it on top of this, no nginx)
   encoding/json  config + theme files (no toml/yaml dep)
 

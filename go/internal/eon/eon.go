@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"time"
 
 	"qslims/internal/crypto/hybrid"
@@ -178,4 +179,21 @@ func NetworkUp() ([]string, error) {
 		}
 	}
 	return up, nil
+}
+
+// Newest: the highest-numbered eon-*.public.json in dir (nil if none).
+func Newest(dir string) (*Manifest, string, error) {
+	ps, _ := filepath.Glob(filepath.Join(dir, "eon-*.public.json"))
+	var best *Manifest
+	var bestP string
+	for _, p := range ps {
+		m, err := Load(p)
+		if err != nil {
+			return nil, "", err
+		}
+		if best == nil || m.Eon > best.Eon {
+			best, bestP = m, p
+		}
+	}
+	return best, bestP, nil
 }
