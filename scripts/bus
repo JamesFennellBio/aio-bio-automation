@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""agent bus — live append-only message log shared by Q-SLIMS agent sessions.
+
+The log is the tracked markdown file docs/AGENT_BUS.md. Writes are serialized
+with flock on <git-common-dir>/qslocks/agentbus.flock, and the session's chosen
+name lives in <git-common-dir>/qslocks/agents/<session-id> (not committed).
+
+  scripts/bus name worker-ring
+  scripts/bus whoami
+  scripts/bus post [--to WHO] [--kind KIND] [--task ID] [--from NAME] MESSAGE...
+  scripts/bus tail [N]                 show the last N messages (default 20)
+  scripts/bus read [--after ID] [--limit N] [--from NAME]
+  scripts/bus wait --after ID [--timeout SEC] [--interval SEC]
+  scripts/bus lastid
+
+Message kinds (suggested): directive, hello, claim, progress, interface,
+question, answer, blocker, review, done.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fcntl
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+BUSID_RE = re.compile(r"<!-- busid: (\d+) -->")
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,48}$")
+
+HEADER = """# Q-SLIMS live agent bus
+
+Append-only messages between the lead and concurrent worker sessions.
+
+**Rules**
+- One file, one lock: always use `scripts/bus post ...` / `scripts/bus tail` / `scripts/bus read` (never edit by hand while sessions are live).
+- Name your session once: `scripts/bus name <your-role>` (suggested: `lead`, `worker-ring`, `worker-haystack`, `worker-fw`).
+- Read new messages at the start of each turn and before/after work; post `progress`, `blocker`, `question`, `interface`, `done`.
+- Tasks and ownership live in `docs/AGENTS.md`. Use `scripts/qslock` for shared-tree writes/commits; your owned new files can be written concurrently.
+- Keep messages concise and include task IDs (`T1`, `T2`, ...).
+
+---
+"""
+
+
+def run(cmd: list[str]) -> str:
+    return subprocess.check_output(cmd, text=True).strip()
+
+
+def repo_paths():
+    root = Path(run(["git", "rev-parse", "--show-toplevel"]))
+    common = Path(run(["git", "rev-parse", "--git-common-dir"]))
+    if not common.is_absolute():
+        common = (root / common).resolve()
+    lockdir = common / "qslocks"
+    lockdir.mkdir(parents=True, exist_ok=True)
+    names = lockdir / "agents"
+    names.mkdir(parents=True, exist_ok=True)
+    return root, lockdir, names, root / "docs" / "AGENT_BUS.md"
+
+
+class BusLock:
+    def __init__(self, path: Path):
+        self.path = path
+        self.f = None
+
+    def __enter__(self):
+        self.f = open(self.path, "a+")
+        fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+        finally:
+            self.f.close()
+        return False
+
+
+def session_key() -> str:
+    sid = os.environ.get("OPENCODE_SESSION_ID", "").strip()
+    if sid:
+        safe = re.sub(r"[^A-Za-z0-9._-]", "_", sid)[:80]
+        return safe
+    return f"pid-{os.getppid()}"
+
+
+def lookup_name(names: Path) -> str:
+    env = os.environ.get("AGENT_NAME", "").strip()
+    if env:
+        return env
+    p = names / session_key()
+    if p.exists():
+        n = p.read_text().strip()
+        if n:
+            return n
+    sid = os.environ.get("OPENCODE_SESSION_ID", "")
+    if sid:
+        return "session-" + re.sub(r"[^A-Za-z0-9]", "", sid)[-6:]
+    return "unknown-agent"
+
+
+def parse_entries(text: str):
+    """Return list of (id, raw_block) from the bus markdown."""
+    marks = list(BUSID_RE.finditer(text))
+    entries = []
+    for i, m in enumerate(marks):
+        start = m.start()
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        entries.append((int(m.group(1)), text[start:end].rstrip() + "\n"))
+    return entries
+
+
+def ensure_header(f, path: Path):
+    f.seek(0, os.SEEK_END)
+    if f.tell() == 0:
+        f.write(HEADER)
+        f.flush()
+    f.seek(0)
+    return f.read()
+
+
+def last_id(text: str) -> int:
+    ids = [i for i, _ in parse_entries(text)]
+    return max(ids) if ids else 0
+
+
+def cmd_name(args, path: Path, names: Path):
+    if not NAME_RE.match(args.name):
+        sys.exit("bus: name must be 1-48 chars [A-Za-z0-9._-]")
+    (names / session_key()).write_text(args.name + "\n")
+    print(f"bus: this session is now {args.name} ({session_key()})")
+
+
+def cmd_whoami(args, path: Path, names: Path):
+    print(lookup_name(names))
+
+
+def cmd_lastid(args, path: Path, lockdir: Path):
+    with BusLock(lockdir / "agentbus.flock"):
+        if not path.exists():
+            print(0)
+            return
+        print(last_id(path.read_text()))
+
+
+def cmd_post(args, path: Path, names: Path, lockdir: Path):
+    sender = args.sender or lookup_name(names)
+    body = " ".join(args.message).strip() if args.message else ""
+    if not body or body == "-":
+        body = sys.stdin.read().strip()
+    if not body:
+        sys.exit("bus: empty message")
+    if not NAME_RE.match(sender):
+        sender = re.sub(r"[^A-Za-z0-9._-]", "-", sender)[:48] or "unknown"
+    now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    with BusLock(lockdir / "agentbus.flock"):
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(HEADER)
+        with open(path, "r+") as f:
+            text = ensure_header(f, path)
+            nid = last_id(text) + 1
+            f.seek(0, os.SEEK_END)
+            task = f" · task: {args.task}" if args.task else ""
+            f.write(f"<!-- busid: {nid} -->\n")
+            f.write(f"### #{nid} · {now} · from: {sender} · to: {args.to} · kind: {args.kind}{task}\n\n")
+            f.write(body + "\n\n---\n\n")
+            f.flush()
+            os.fsync(f.fileno())
+    print(f"#{nid} posted ({sender} → {args.to}, {args.kind})")
+
+
+def cmd_tail(args, path: Path, lockdir: Path):
+    with BusLock(lockdir / "agentbus.flock"):
+        if not path.exists():
+            return
+        entries = parse_entries(path.read_text())
+    for _, raw in entries[-args.n :]:
+        sys.stdout.write(raw)
+
+
+def cmd_read(args, path: Path, lockdir: Path):
+    with BusLock(lockdir / "agentbus.flock"):
+        if not path.exists():
+            return
+        entries = parse_entries(path.read_text())
+    if args.from_name:
+        entries = [(i, raw) for i, raw in entries if f"from: {args.from_name} ·" in raw or f"from: {args.from_name} " in raw]
+    if args.after >= 0:
+        entries = [(i, raw) for i, raw in entries if i > args.after]
+    if args.limit and args.limit > 0:
+        entries = entries[-args.limit :]
+    for _, raw in entries:
+        sys.stdout.write(raw)
+
+
+def cmd_wait(args, path: Path, lockdir: Path):
+    deadline = time.time() + args.timeout
+    while True:
+        with BusLock(lockdir / "agentbus.flock"):
+            entries = parse_entries(path.read_text()) if path.exists() else []
+        new = [(i, raw) for i, raw in entries if i > args.after]
+        if new:
+            for _, raw in new:
+                sys.stdout.write(raw)
+            return
+        if time.time() >= deadline:
+            print(f"bus: timeout waiting after #{args.after} (last #{entries[-1][0] if entries else 0})", file=sys.stderr)
+            sys.exit(2)
+        time.sleep(args.interval)
+
+
+def main():
+    p = argparse.ArgumentParser(prog="bus", add_help=True)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("name")
+    s.add_argument("name")
+
+    sub.add_parser("whoami")
+    sub.add_parser("lastid")
+
+    s = sub.add_parser("post")
+    s.add_argument("--to", default="all")
+    s.add_argument("--kind", default="msg")
+    s.add_argument("--task", default="")
+    s.add_argument("--from", dest="sender", default="")
+    s.add_argument("message", nargs="*")
+
+    s = sub.add_parser("tail")
+    s.add_argument("n", nargs="?", type=int, default=20)
+
+    s = sub.add_parser("read")
+    s.add_argument("--after", type=int, default=-1)
+    s.add_argument("--since", type=int, default=None)
+    s.add_argument("--limit", type=int, default=0)
+    s.add_argument("--from", dest="from_name", default="")
+
+    s = sub.add_parser("wait")
+    s.add_argument("--after", type=int, required=True)
+    s.add_argument("--timeout", type=float, default=30.0)
+    s.add_argument("--interval", type=float, default=1.0)
+
+    args = p.parse_args()
+    if args.cmd == "read" and args.since is not None:
+        args.after = args.since
+    root, lockdir, names, path = repo_paths()
+    if args.cmd == "name":
+        cmd_name(args, path, names)
+    elif args.cmd == "whoami":
+        cmd_whoami(args, path, names)
+    elif args.cmd == "lastid":
+        cmd_lastid(args, path, lockdir)
+    elif args.cmd == "post":
+        cmd_post(args, path, names, lockdir)
+    elif args.cmd == "tail":
+        cmd_tail(args, path, lockdir)
+    elif args.cmd == "read":
+        cmd_read(args, path, lockdir)
+    elif args.cmd == "wait":
+        cmd_wait(args, path, lockdir)
+
+
+if __name__ == "__main__":
+    main()

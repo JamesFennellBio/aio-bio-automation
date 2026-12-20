@@ -10,6 +10,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"qslims/internal/crypto/diceware"
+	"qslims/internal/haystack"
 	"qslims/internal/mock"
 )
 
@@ -912,22 +913,26 @@ func (m *Model) viewHaystack(w, h int) Lines {
 		}
 		return "☐"
 	}
-	needles := needleCounts[m.hsNeedle]
+	cfg := m.hsConfig()
+	needles := cfg.Needles
+	dir := m.hsTargetDir()
 	var body Lines
 	switch m.hsStep {
 	case 0:
-		body = Lines{s.Bold.Render(" Choose the drive that will become a Haystack:"), "",
-			s.Sel.Render(" ▸ /dev/sdc   «SanDisk Ultra»   64 GB   exFAT "),
-			s.Base.Render("   /dev/sdd   «Kingston DT»     16 GB   FAT32"), "",
-			s.Err.Render(" ✖ EVERYTHING on the chosen drive will be destroyed."),
-			s.Dim.Render(" A Haystack is a RECOVERY drive, not a passkey. Recovery takes minutes to hours. That's the point.")}
+		body = Lines{
+			s.Bold.Render(" Choose the target directory for this Haystack drive:"), "",
+			s.Sel.Render(" ▸ " + s.fit(dir, in-6)), "",
+			s.Err.Render(" ✖ EVERYTHING in that directory becomes the drive (it must be empty or absent)."),
+			s.Dim.Render(" Mount your USB drive, then point here with  :haystack /path/to/usb"),
+			s.Dim.Render(" A Haystack is a RECOVERY drive, not a passkey. Recovery takes minutes to hours."),
+		}
 	case 1:
 		opts := []string{
 			fmt.Sprintf("Needles: ‹ %s ›  (%s of noise)", thou(needles), humanBytes(needles*32)),
 			fmt.Sprintf("%s 3-digit PIN (adds ~10 bits, mixed into every round)", check(m.hsPin)),
 			fmt.Sprintf("%s Create oracle (SHA-256 of the whole haystack)", check(m.hsOracle)),
 		}
-		body = Lines{s.Base.Render(" Target: /dev/sdc «SanDisk Ultra 64G»"), ""}
+		body = Lines{s.Base.Render(" Target: ") + s.fit(dir, in-12), ""}
 		for i, o := range opts {
 			if i == m.cursor {
 				body = append(body, s.Sel.Render(" ▸ "+o+" "))
@@ -951,44 +956,66 @@ func (m *Model) viewHaystack(w, h int) Lines {
 		for _, l := range nb {
 			body = append(body, s.blank(2)+l)
 		}
-		body = append(body, "", s.Dim.Render(" Est. recovery on THIS machine: ")+s.Bold.Render("≈ 47 min")+s.Dim.Render("  (1000 × Argon2id 1 GiB t=16)"),
-			s.Dim.Render(" space toggles · ↑↓ choose"))
+		body = append(body, "",
+			s.Dim.Render(fmt.Sprintf(" config: %d rounds · Argon2id %d MiB t=%d p=%d · PIN %v",
+				cfg.Rounds, cfg.ArgonMemKiB>>10, cfg.ArgonTime, cfg.ArgonThreads, m.hsPin)),
+			s.Dim.Render(" space toggles · ↑↓ choose · ⏎ continues (PIN is asked if enabled)"))
 	case 2:
 		lay := []string{
-			"┌────────────┬──────────────┬──────────────────────────────────────┐",
-			"│ KEYSLOTS   │ ORACLE       │ needles/00/ … needles/ff/            │",
-			"│ 8 × 512 B  │ sha256 (opt) │ " + fmt.Sprintf("%-37s", thou(needles)+" × 32 B random") + "│",
-			"└────────────┴──────────────┴──────────────────────────────────────┘",
-			"  ▲ top of drive                                        bottom ▼",
+			"┌──────────────┬──────────────┬─────────────────────────────────┐",
+			"│ haystack.json│ oracle.sha256│ needles/00/ … needles/ff/        │",
+			"│ keyslot.qhsl │ sha256 (opt) │ " + fmt.Sprintf("%-31s", thou(needles)+" × 32 B random") + "│",
+			"└──────────────┴──────────────┴─────────────────────────────────┘",
+			"  ▲ top of drive                                      bottom ▼",
 		}
-		body = Lines{s.Bold.Render(" Drive layout:"), ""}
+		body = Lines{s.Bold.Render(" Drive layout (real files on disk):"), ""}
 		for _, l := range lay {
 			body = append(body, s.Bord.Render(" "+l))
 		}
-		body = append(body, "", s.Bold.Render(" Unlock path (Dal Segno ×1000):"), "",
+		body = append(body, "", s.Bold.Render(" Unlock path (Dal Segno ×"+fmt.Sprint(cfg.Rounds)+"):"), "",
 			s.Base.Render("   k₀ = ∅"),
-			s.Base.Render("   kᵢ = Argon2id")+s.Dim.Render("[1 GiB, t=16]")+s.Base.Render("( needle ‖ i ‖ PIN ‖ kᵢ₋₁ )   i = 1…1000"),
-			s.Base.Render("   keyslot ← unwrap( k₁₀₀₀ )"), "",
-			s.Dim.Render(" You must remember ONE needle filename. Nothing else on the drive says which."))
+			s.Base.Render("   kᵢ = Argon2id")+s.Dim.Render(fmt.Sprintf("[%d MiB, t=%d]", cfg.ArgonMemKiB>>10, cfg.ArgonTime))+s.Base.Render("( needle ‖ i ‖ PIN ‖ kᵢ₋₁ )"),
+			s.Base.Render(fmt.Sprintf("   keyslot.qhsl ← unwrap( k_%d )", cfg.Rounds)), "",
+			s.Dim.Render(" You must remember ONE needle filename. Nothing in haystack.json names it."),
+			s.Dim.Render(" ⏎ starts forging · ⌫ back"))
 	case 3:
-		done := int(m.hsProg * float64(needles))
-		if done > needles {
-			done = needles
-		}
-		body = Lines{s.Bold.Render(" Forging the haystack…"), "",
-			s.Base.Render(" needles   ") + s.Bar(m.hsProg, in-30) + s.Base.Render(fmt.Sprintf(" %s", thou(done))),
-			s.Base.Render(" keyslots  ") + s.Bar(m.hsProg*0.6, in-30) + s.Base.Render(" sealing"),
-			s.Base.Render(" oracle    ") + s.Bar(max(0, m.hsProg*2-1), in-30) + s.Base.Render(" hashing"), "",
-			s.Dim.Render(" do not remove the drive. do not sneeze."),
+		if m.hsErr != "" {
+			body = Lines{
+				s.Err.Render(" ✖ Haystack creation failed:"), "",
+				s.Base.Render("   " + s.fit(m.hsErr, in-6)), "",
+				s.Dim.Render(" ⌫ back to change options · the target must be empty/absent and writable"),
+			}
+		} else {
+			text := m.hsProgressText()
+			frac := m.hsProgressFrac()
+			bwBar := max(4, in-34)
+			body = Lines{s.Bold.Render(" Forging the haystack…"), "",
+				s.Base.Render(" target    ") + s.fit(dir, in-14),
+				s.Base.Render(" phase     ") + s.Bar(frac, bwBar) + s.Base.Render(" "+s.fit(text, max(8, in-bwBar-16))), "",
+				s.Dim.Render(" real Argon2id chain — spec defaults take minutes to hours; progress is live."),
+				s.Dim.Render(" do not remove the drive. do not sneeze. ⌫ cancels."),
+			}
 		}
 	case 4:
-		nn := "tundra-pelican"
-		body = Lines{s.Ok.Render(" ✓ Haystack sealed."), "",
-			s.Base.Render(" Your needle is:"), "",
-			s.center(s.Sel.Render("  ▓▓  "+nn+"  ▓▓  "), in), "",
-			s.Warn.Render(" Memorize it. It will NOT be shown again. Do not write it on the drive."), "",
-			s.Dim.Render(" oracle sha256 ") + s.Base.Render(mock.FakeHash("oracle")[:48]+"…"),
-			s.Dim.Render(" keyslot fingerprint published to ledger △#") + s.Base.Render(fmt.Sprint(m.Sim.Leaves())),
+		c := m.hsCreated
+		if c.Needle == "" {
+			body = Lines{s.Dim.Render(" no drive has been forged in this session.")}
+		} else {
+			oracle := "not included · hash the directory offline and store it separately"
+			if c.OracleHex != "" {
+				oracle = "sha256 " + c.OracleHex
+			}
+			body = Lines{s.Ok.Render(" ✓ Haystack sealed on disk."),
+				s.Dim.Render("   ") + s.fit(c.Dir, in-4), "",
+				s.Base.Render(" Your needle is:"), "",
+				s.center(s.Sel.Render("  ▓▓  "+c.Needle+"  ▓▓  "), in), "",
+				s.Warn.Render(" Memorize it. It is NOT stored in the manifest. Do not write it on the drive."), "",
+				s.Dim.Render(" oracle    ") + s.fit(oracle, in-14),
+				s.Dim.Render(" secret fp ") + s.fit("sha256 "+m.hsSecretFP, in-14),
+				s.Dim.Render(" sealed as ") + s.fit(fmt.Sprintf("%s · %d needles · %d rounds", haystack.KeyslotFile, c.Config.Needles, c.Config.Rounds), in-14),
+				s.Dim.Render(" keyslot fingerprint published to ledger △#") + s.Base.Render(fmt.Sprint(m.Sim.Leaves())),
+				s.Dim.Render(" recover: qslims-haystack recover -dir " + c.Dir + " -needle " + c.Needle),
+			}
 		}
 	}
 	body = append(body, "", s.right(s.Button(" ◄ Back ", false)+s.blank(2)+s.Button(" Next ► ", true)+s.blank(1), in))

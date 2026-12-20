@@ -45,12 +45,14 @@ type NetView struct {
 }
 
 type netState struct {
-	mu     sync.Mutex
-	v      NetView
-	l      *link.Link
-	events chan string
-	poke   chan struct{}
-	cancel context.CancelFunc
+	mu          sync.Mutex
+	v           NetView
+	l           *link.Link
+	events      chan string
+	poke        chan struct{}
+	ruleOut     chan []byte
+	pendingRule []byte
+	cancel      context.CancelFunc
 }
 
 // StartLink joins the server described by bundlePath as the node keyPath.
@@ -64,7 +66,7 @@ func (s *Sim) StartLink(bundlePath, keyPath string) error {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	n := &netState{events: make(chan string, 64), poke: make(chan struct{}, 1), cancel: cancel}
+	n := &netState{events: make(chan string, 64), poke: make(chan struct{}, 1), ruleOut: make(chan []byte, 1), cancel: cancel}
 	n.v = NetView{Joined: true, State: "dialing", B: b, Since: time.Now()}
 	s.net = n
 	go n.run(ctx, me, s)
@@ -127,8 +129,27 @@ func (s *Sim) drainLink() {
 		case e := <-s.net.events:
 			s.AddLeaf("☍", e)
 		default:
-			return
+			goto rules
 		}
+	}
+rules:
+	s.net.mu.Lock()
+	rb := s.net.pendingRule
+	s.net.pendingRule = nil
+	s.net.mu.Unlock()
+	if len(rb) > 0 {
+		s.applyRemoteRules(rb)
+	}
+}
+
+// queueRule: hand a freshly pushed table to the link goroutine (if joined).
+func (s *Sim) queueRule(b []byte) {
+	if s.net == nil {
+		return
+	}
+	select {
+	case s.net.ruleOut <- append([]byte(nil), b...):
+	default:
 	}
 }
 
@@ -207,6 +228,13 @@ func (n *netState) session(ctx context.Context, l *link.Link, s *Sim) error {
 		case err := <-runErr:
 			l.Drop()
 			return fmt.Errorf("udp: %w", err)
+		case tbl := <-n.ruleOut:
+			if _, err := l.PushRules(tbl); err != nil {
+				l.Drop()
+				return err
+			}
+			n.event("rule table pushed to server")
+			continue
 		case <-poll.C:
 		}
 		if sl := l.Silence(); sl > l.Params.Timeout {
@@ -267,6 +295,17 @@ func (n *netState) session(ctx context.Context, l *link.Link, s *Sim) error {
 			}
 		}
 		n.set(func(v *NetView) { v.Ckpt, v.HaveCkpt = cp, true })
+		// pull any rule table distributed by the server (applied on the UI thread)
+		rb, err := l.PullRules()
+		if err != nil {
+			l.Drop()
+			return err
+		}
+		if len(rb) > 0 {
+			n.mu.Lock()
+			n.pendingRule = rb
+			n.mu.Unlock()
+		}
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"qslims/internal/eon"
+	"qslims/internal/haystack"
 	"qslims/internal/mock"
 )
 
@@ -90,10 +91,18 @@ type Model struct {
 	chaff, dicewords, minWords int
 	pqSig                      bool
 
-	// haystack
+	// haystack (real drives via internal/haystack)
 	hsStep, hsNeedle int
 	hsPin, hsOracle  bool
-	hsProg           float64
+	hsDir, hsPIN     string
+	hsCreated        haystack.Created
+	hsSecretFP       string
+	hsErr            string
+	hsProgress       hsProgressState
+	hsJob            *hsJob
+	hsCancel         func()
+	hsRun            int
+	hsCfgOverride    *haystack.Config // tests only: tiny config
 
 	docCache map[string]docPrev // rendered previews, keyed by content hash
 	secret   *secretPrompt      // masked passphrase entry
@@ -190,6 +199,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case slotDoneMsg, unlockMsg:
 		m.vaultMsg(msg)
 		return m, nil
+	case hsDoneMsg:
+		return m, m.hsDone(msg)
 	case tea.MouseMsg:
 		return m, m.mouse(msg)
 	case tea.KeyMsg:
@@ -430,7 +441,7 @@ func (m *Model) tabAction(a string) tea.Cmd {
 			}
 		}
 	case THaystack:
-		m.hsAction(a)
+		return m.hsAction(a)
 	case TLink:
 		if a == "enter" {
 			if m.Sim.Net().Joined {
@@ -501,37 +512,70 @@ func (m *Model) settingsAction(a string) {
 	}
 }
 
-var needleCounts = []int{100_000, 500_000, 1_000_000, 2_000_000, 4_000_000}
-
-func (m *Model) hsAction(a string) {
+func (m *Model) hsAction(a string) tea.Cmd {
 	switch a {
 	case "enter", "right":
-		if m.hsStep < 4 {
+		switch m.hsStep {
+		case 0, 1:
+			if m.hsStep == 1 && m.hsPin && m.hsPIN == "" {
+				m.askSecret("3-digit PIN for the Haystack (Esc cancels)", false, func(b []byte) tea.Cmd {
+					defer clear(b)
+					pin := string(b)
+					if pin == "" || haystack.ValidatePIN(pin) != nil {
+						m.say("✖ PIN must be exactly 3 digits")
+						m.hsStep = 1
+						return nil
+					}
+					m.hsPIN = pin
+					m.hsStep = 2
+					m.leaf("haystack wizard step 3")
+					return nil
+				})
+				return nil
+			}
 			m.hsStep++
 			m.leaf(fmt.Sprintf("haystack wizard step %d", m.hsStep+1))
-		} else {
-			m.hsStep, m.hsProg = 0, 0
+		case 2:
+			m.hsStep = 3
+			m.leaf("haystack wizard step 4")
+			return m.hsStart()
+		case 3:
+			if m.hsErr == "" {
+				m.say("haystack is forging… wait (⌫ cancels)")
+			}
+		case 4:
+			m.hsStep, m.hsCreated, m.hsErr = 0, haystack.Created{}, ""
+			m.hsPin, m.hsPIN = false, ""
 		}
 	case "back", "left":
+		if m.hsStep == 3 {
+			m.hsCancelRun()
+			m.hsProgress = hsProgressState{}
+			m.hsErr = ""
+		}
 		m.hsStep = max(0, m.hsStep-1)
 	case "toggle":
 		if m.hsStep == 1 {
 			switch m.cursor {
 			case 0:
-				m.hsNeedle = (m.hsNeedle + 1) % len(needleCounts)
+				m.hsNeedle = (m.hsNeedle + 1) % len(haystack.StandardNeedleCounts)
 			case 1:
 				m.hsPin = !m.hsPin
+				if !m.hsPin {
+					m.hsPIN = ""
+				}
 			case 2:
 				m.hsOracle = !m.hsOracle
 			}
 			m.leaf("haystack option changed")
 		}
 	}
+	return nil
 }
 
 func (m *Model) hsTick() {
-	if m.hsStep == 3 && m.hsProg < 1 {
-		m.hsProg += 0.013
+	if m.hsStep == 3 && m.hsJob != nil {
+		m.hsProgress = m.hsJob.snapshot()
 	}
 }
 

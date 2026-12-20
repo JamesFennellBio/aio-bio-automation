@@ -126,7 +126,9 @@ const (
 	PurposeCkptServer = "qslims v1 mmr server checkpoint"
 	PurposeCkptNode   = "qslims v1 mmr opnode cosign"
 	PurposeLeaves     = "qslims v1 mmr leaf submit"
+	PurposeRules      = "qslims v1 rule table"
 	MaxLeafBatch      = 512
+	MaxRuleTable      = 1 << 20 // a QRUL table over 1 MiB is a bug, not a rulebook
 )
 
 // Checkpoint: the server's current canonical MMR state, signed by the server

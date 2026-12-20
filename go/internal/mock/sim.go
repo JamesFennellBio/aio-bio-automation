@@ -24,6 +24,7 @@ import (
 	"qslims/internal/eon"
 	"qslims/internal/files"
 	"qslims/internal/ledger"
+	"qslims/internal/ring"
 	"qslims/internal/rules"
 	"qslims/internal/vault"
 )
@@ -98,7 +99,7 @@ type Event struct {
 var kinds = map[string]string{
 	"⌨": "ui.local", "⚠": "rule.fire", "⚿": "session.open", "⚙": "rule.push",
 	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault", "§": "rule.edit", "⌂": "vault", "☍": "link",
-	"△": "mmr.agreed",
+	"△": "mmr.agreed", "⌕": "haystack",
 }
 
 func iconFor(kind string) string {
@@ -142,7 +143,8 @@ type Sim struct {
 	LastOp    map[string]Event // newest ledger entry per document
 	scanned   int
 
-	net     *netState // nil = not joined to a server
+	net     *netState  // nil = not joined to a server
+	Ring    *ring.Ring // blind PK_EON-wrapped log ring (nil = disabled)
 	dataDir string
 
 	t, lastRun int
@@ -155,6 +157,7 @@ type Config struct {
 	Dir              string // data dir: files/, rules.txt
 	Manifest         *eon.Manifest
 	ManPath          string
+	Ring             *ring.Ring
 }
 
 func newMetric(key, name, unit string, lo, hi, target, noise float64) *Metric {
@@ -185,7 +188,7 @@ func New(c Config) *Sim {
 			mk("BR-04", "Ix", Running, 30.0, 7.0, 70, 180),
 		},
 		L: c.L, Origin: "opnode-mock", Chaff: 30, Manifest: c.Manifest, ManPath: c.ManPath,
-		signer: c.Signer, signerPQ: c.SignerPQ, LastOp: map[string]Event{},
+		signer: c.Signer, signerPQ: c.SignerPQ, LastOp: map[string]Event{}, Ring: c.Ring,
 	}
 	if c.Manifest != nil {
 		s.Eon, s.EonName = int(c.Manifest.Eon), c.Manifest.Name
@@ -288,6 +291,24 @@ func (s *Sim) AddEntry(icon, text string, attach []byte) {
 	}
 	s.push(Event{At: time.Now(), Icon: icon, Text: text, Seq: r.Seq, Leaf: r.Leaves,
 		OpenHash: r.OpenHash, CipherHash: r.CipherHash})
+	if s.Ring != nil {
+		env, err := s.L.Cipher(r.Seq)
+		if err != nil {
+			s.Err = fmt.Errorf("ring mirror: %w", err)
+			return
+		}
+		if _, err := s.Ring.Append(env); err != nil {
+			s.Err = fmt.Errorf("ring append: %w", err)
+		}
+	}
+}
+
+// RingStats: live blind-ring counters (ok=false when no ring is configured).
+func (s *Sim) RingStats() (ring.Stats, bool) {
+	if s.Ring == nil {
+		return ring.Stats{}, false
+	}
+	return s.Ring.Stats(), true
 }
 
 func (s *Sim) push(e Event) {

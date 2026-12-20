@@ -1,0 +1,10 @@
+# ESP32-C6 (main target) is RV32IMAC; ESP32-C3 is RV32IMC.
+# esp-hal 1.2.x places its linker scripts in OUT_DIR and registers the search
+# path from its build script; the application only has to select linkall.x.
+[target.riscv32imac-unknown-none-elf]
+rustflags = ["-C", "link-arg=-Tlinkall.x"]
+runner = "espflash flash --monitor"
+
+[target.riscv32imc-unknown-none-elf]
+rustflags = ["-C", "link-arg=-Tlinkall.x"]
+runner = "espflash flash --monitor"

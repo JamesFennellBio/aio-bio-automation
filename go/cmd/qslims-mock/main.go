@@ -23,6 +23,7 @@ import (
 	"qslims/internal/eon"
 	"qslims/internal/ledger"
 	"qslims/internal/mock"
+	"qslims/internal/ring"
 	"qslims/internal/tty"
 	"qslims/internal/ui"
 )
@@ -35,6 +36,8 @@ func main() {
 	join := flag.String("join", "", "join bundle from qslims-server (default: DATA/link/*.join.json)")
 	nodeKey := flag.String("nodekey", "", "this node's key file (default: DATA/link/node.key)")
 	salvage := flag.Bool("salvage", false, "the ledger is corrupt mid-file: keep every entry before the damage, save the rest aside, then exit")
+	ringCap := flag.Int64("ring-cap", ring.DefaultCapacity, "blind PK_EON log ring capacity in bytes (0 disables)")
+	ringSeg := flag.Int64("ring-seg", ring.DefaultSegmentSize, "ring segment size in bytes")
 	flag.Parse()
 	if *salvage {
 		if err := salvageLedger(*state, *data); err != nil {
@@ -43,7 +46,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(*lite, *state, *data, *manifest, *join, *nodeKey); err != nil {
+	if err := run(*lite, *state, *data, *manifest, *join, *nodeKey, *ringCap, *ringSeg); err != nil {
 		fmt.Fprintln(os.Stderr, "qslims-mock:", err)
 		os.Exit(1)
 	}
@@ -84,7 +87,7 @@ func salvageLedger(state, data string) error {
 	return nil
 }
 
-func run(lite bool, state, data, manPath, join, nodeKey string) error {
+func run(lite bool, state, data, manPath, join, nodeKey string, ringCap, ringSeg int64) error {
 	data = dataDir(state, data)
 	switch {
 	case data != "":
@@ -127,11 +130,35 @@ func run(lite bool, state, data, manPath, join, nodeKey string) error {
 	if msg := l.Recovered(); msg != "" {
 		fmt.Fprintln(os.Stderr, "ledger recovery:", msg)
 	}
+	var rg *ring.Ring
+	if ringCap > 0 {
+		rg, err = ring.Open(filepath.Join(data, "ring"), ring.Options{Capacity: ringCap, SegmentSize: ringSeg})
+		if err != nil {
+			return fmt.Errorf("ring: %w", err)
+		}
+		defer rg.Close()
+		if msg := rg.Recovered(); msg != "" {
+			fmt.Fprintln(os.Stderr, "ring recovery:", msg)
+		}
+		st := rg.Stats()
+		from := uint64(0)
+		if st.HasRecords {
+			from = st.Newest + 1
+		}
+		if from > l.Len() {
+			return fmt.Errorf("ring is ahead of the ledger (%d > %d): move %s aside to re-mirror", from, l.Len(), filepath.Join(data, "ring"))
+		}
+		if from < l.Len() {
+			if _, err := ring.MirrorLedger(rg, l, from); err != nil {
+				return fmt.Errorf("ring mirror: %w", err)
+			}
+		}
+	}
 
 	opts, cleanup := tty.Options(true)
 	defer cleanup()
 	sim := mock.New(mock.Config{L: l, Reader: keys.Sci, Signer: keys.Signer, SignerPQ: keys.SignerPQ,
-		Dir: data, Manifest: man, ManPath: manPath})
+		Dir: data, Manifest: man, ManPath: manPath, Ring: rg})
 	if join == "" {
 		join, nodeKey = mock.FindLink(data)
 	} else if nodeKey == "" {

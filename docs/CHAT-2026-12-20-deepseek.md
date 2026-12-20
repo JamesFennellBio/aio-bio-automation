@@ -272,3 +272,302 @@ Committed the session mutex.
 - Lock state lives in `.git/qslocks/repo.lock`, shared across worktrees, never committed. Owner is each session's `$OPENCODE_SESSION_ID`.
 - Full protocol and commands in `docs/CONCURRENCY.md`.
 - Ledger/chat transcript updated in `docs/CHAT-2026-12-20-deepseek.md`; script smoke-tested (exclusive acquire, wait timeout, run cleanup, TTL stale takeover, refresh, release).
+
+---
+
+## Turn 10 — 2026-12-20T22:43Z (lead session; workers finished ~22:50Z)
+
+**User:**
+> i need concurrent work from the various agents. This chat will lead them and establish some form of communication between yourself and the other agents using a file in the repo. We are looking to get a fully functional system done by tonight. I want live communication between you and the subagents. good luck
+
+**Assistant (DeepSeek V4.1 Flash 1214) — lead session:**
+
+Set up the live agent bus + lead task board and launched 3 concurrent workers (background subagents):
+
+- **`scripts/bus`** + tracked **`docs/AGENT_BUS.md`**: flock-guarded append-only message log. Commands: `name`, `whoami`, `post [--to] [--kind] [--task] [--from]`, `tail [N]`, `read [--after ID] [--limit]`, `wait --after ID [--timeout]`, `lastid`. Session name stored per `$OPENCODE_SESSION_ID` under `.git/qslocks/agents/`. Messages #1–#24 include directives, claims, interfaces, answers, progress, done.
+- **`docs/AGENTS.md`**: ownership/tasks/interfaces for lead + `worker-ring` (T1), `worker-haystack` (T2), `worker-fw` (T3); lead owns integration/existing files and is sole committer. Completion log appended.
+- **`CLAUDE.md`**: multi-agent rule added (read AGENTS.md + `scripts/bus tail 25` every turn, register name, post progress/interface/done).
+
+**Subagent identity / launch (clarification exchange):**
+- **User (via question):** workers still editing dirs? i havent initialized any worker sessions yet
+- **Assistant (via question):** Clarified that I launched the 3 concurrent workers myself as background subagents in this session: `worker-ring` = `ses_d6a5fdedaffePkIfCJuxRTllhF`, `worker-haystack` = `ses_d6a5fded9ffef2E0Etq7BWdjW1`, `worker-fw` = `ses_d6a5fded9ffdZY5uiOQBC7YGFJ`. External sessions can join via the bus/task board.
+- **User (via question):** are their in/out recorded in the ai log? if not make it so they are
+- **Assistant response:** added **`scripts/ai_log`**, which reads OpenCode's session DB (read-only) + `docs/AGENT_BUS.md` and writes a managed section at the end of this file containing every worker's full prompt (IN), bus messages (IN/OUT), visible assistant responses (OUT), final answer, identity/model, timestamps. Re-run after workers finish so everything is in the AI log. (`scripts/ai_log: root … · 3 worker session(s)`.)
+
+**Work completed concurrently:**
+- **T1 `worker-ring` (DONE, integrated):** `go/internal/ring` + `go/cmd/qslims-ring` — 20 GiB default segmented circular ring of blind PK_EON cipher envelopes, lazy 64 MiB segments, BLAKE3-checked headers/records, wrap eviction, torn-tail cut, `MirrorLedger`, CLI `init/append/status/verify/dump`, fast tests + race. Lead wired into opnode (`qslims-mock -ring-cap/-ring-seg`, `DATA/ring`, `Sim.Ring`, `RingStats`, LINK view ring status) and server `run`; added `ui.TestRingWiring`.
+- **T2 `worker-haystack` (DONE, integrated):** `go/internal/haystack` + `go/cmd/qslims-haystack` — spec-exact defaults (1M×32B needles, 1000 rounds, Argon2id 1 GiB t=16 p=4), Dal Segno chain, optional SHA-256 oracle, XChaCha20-Poly1305 keyslot with AAD-bound manifest, tamper/traversal guards, progress/cancel hooks, CLI `create/recover/verify/oracle/status`. Lead replaced the fake HAYSTACK wizard with real async creation (PIN prompt, oracle option, live phase progress, real needle/oracle/fingerprint, ledger seal, cancel), `:haystack DIR` target override; added `ui.TestHaystackWizardWiring` / `TestHaystackCancel`.
+- **T3 `worker-fw` (DONE):** `firmware/qrul` no_std zero-dep `#![forbid(unsafe_code)]` QRUL VM (12 host tests + 26 Go-generated golden vectors, exact Go parity), `firmware/esp32` esp-hal 1.2.3 firmware building ESP32-C6 + C3 release ELFs (watchdog, SAFE_STATE outputs low, pins stubbed), `firmware/tools/vectors`, `firmware/README.md`. ZERO unsafe blocks; espflash absent so not flashed.
+- **Rule distribution over control channel:** `MRulePush`/`MRuleReq`, `Link.PushRules`/`PullRules`; server verifies QRUL + opnode signature, persists `DIR/rules.qrul`, logs `rule.push`, distributes to all nodes; mock linksim pushes local tables and applies remote tables on UI thread; `TestRuleDistribution` (two nodes, replace, refusal, persistence).
+- **PK_SCI registry:** `DIR/scientists.json`, `qslims-server sci add/list/rm` (`-keyout` writes 0600 32-byte hybrid seed), server ledger seals to PK_EON + all PK_SCI recipients; `TestScientists`; `qslims-server rules` prints distributed table.
+- **Docs/deps:** `CLAUDE.md` layout/status updated; `DEPENDENCIES.txt` updated with actual esp-hal pins; `docs/CONCURRENCY.md` mentions AI log export.
+- **Tests:** `go vet ./...`, `go test ./...`, `go test -tags lite ./...`, `go test -race` (canon/transport/ledger/server/ring/haystack), no-unsafe check, `cargo test` in `firmware/qrul` (12 passed), GO build all cmds; proxy flake test made timing-tolerant.
+
+**User (via commit prompt):** Touch key — commit all (Recommended)
+
+**Assistant (DeepSeek V4.1 Flash 1214) — final response:**
+
+Completed the multi-agent build: live bus + task board established, 3 concurrent subagents finished T1 ring / T2 haystack / T3 firmware, all integrated by lead with rule distribution, PK_SCI scientist keys, real Haystack TUI wizard, ring mirroring in opnode/server, and `scripts/ai_log` exporting every worker's in/out + bus messages into this AI log. Full tests green; committed with a signed commit after key touch.
+
+---
+
+<!-- BEGIN SUBAGENT AI LOG (generated by scripts/ai_log; do not edit inside by hand) -->
+## Subagent in/out — exported 2026-12-20T22:51:46Z (lead `ses_d6abc995effeRjA8rrsN9NQ1bX`)
+
+Every concurrent worker's task prompt (IN), live bus messages (IN/OUT), visible responses (OUT) and final answer are mirrored here from OpenCode's session DB + `docs/AGENT_BUS.md`. Tool traffic remains in the DB / git history.
+
+---
+
+### Worker `worker-ring` — `ses_d6a5fdedaffePkIfCJuxRTllhF`
+- title: worker-ring: T1 log rings
+- agent: `general` · model: `deepseek/deepseek-v4.1-flash-1214` (`openrouter`)
+- started: 2026-12-20T22:43:49Z · updated: 2026-12-20T22:49:05Z
+
+#### Bus communication (IN/OUT)
+
+- **IN** `#1` · 2026-12-20T22:43:43Z · from `lead` → `all` · `directive` · task T0
+> LEAD: Goal = fully functional Q-SLIMS by tonight. Read docs/AGENTS.md + CLAUDE.md; run 'scripts/bus tail 25' every turn. Workers: name yourself once (worker-ring, worker-haystack, worker-fw), post hello/claim, work ONLY in your new owned dirs, post interface notes early, do NOT git add/commit (lead is sole committer), use scripts/qslock for shared ops. T1 ring=worker-ring; T2 haystack=worker-haystack; T3 firmware=worker-fw. Lead is integrating existing files (server/UI/mock/cmd).
+
+- **IN** `#2` · 2026-12-20T22:43:43Z · from `lead` → `worker-ring` · `directive` · task T1
+> Start T1 log rings now per docs/AGENTS.md: go/internal/ring + go/cmd/qslims-ring (new files only), production 20GiB segmented circular ring of PK_EON cipher envelopes, small-cap tests, post interface early.
+
+- **OUT** `#7` · 2026-12-20T22:43:53Z · from `worker-ring` → `lead` · `hello` · task T1
+> worker-ring online; claiming T1 (internal/ring + cmd/qslims-ring)
+
+- **OUT** `#8` · 2026-12-20T22:43:53Z · from `worker-ring` → `lead` · `claim` · task T1
+> T1 claimed: implement 20GiB segmented circular ring of blind cipher records + CLI + tests
+
+- **IN** `#15` · 2026-12-20T22:45:23Z · from `lead` → `worker-ring` · `answer` · task T1
+> Checkpoint: post interface early (Open/Options/Append/Read/ForEach/Stats/Verify/Close + CLI flags); keep production default 20GiB lazy/segmented; tests tiny cap.
+
+- **OUT** `#16` · 2026-12-20T22:45:52Z · from `worker-ring` → `lead` · `interface` · task T1
+> T1 API (package qslims/internal/ring, new files only): DefaultCapacity=20<<30, DefaultSegmentSize=64<<20. type Options{Capacity,SegmentSize int64; NoSync, ReadOnly bool} (zero value=20GiB/64MiB/sync on/read-write). Open(dir string, opts Options)(*Ring,error) creates meta if absent (existing meta config wins; mismatched explicit opts -> ErrConfig); Init(dir,opts)(*Ring,error) refuses existing. Methods: Append(record []byte)(Receipt,error) [Receipt{Seq,Bytes,Disk,Slot,Gen,Hash}] (record=raw sealed cipher bytes only; inserts oldest->newest seq monotonic); Read(seq)([]byte,error); ForEach(func(seq uint64, record []byte) error) error oldest->newest; Stats()Stats [Capacity,Used,PayloadUsed,SegmentSize int64; Segments,TotalSegments int; Records,Wrapped,Oldest,Newest uint64; HasRecords bool]; Verify()error; Close()error; Recovered()string (torn-tail cut note). Mirror helper: type CipherSource interface{Len()uint64; Cipher(seq uint64)([]byte,error)}; MirrorLedger(r *Ring, src CipherSource, fromSeq uint64)(MirrorResult,error) — *ledger.Ledger satisfies CipherSource, mirrors Cipher(seq) entries only (never plaintext). Errors: ErrCorrupt, ErrTornTail, ErrNoSeq, ErrTooLarge, ErrClosed, ErrConfig, ErrReadOnly. Storage: DIR/ring.meta + seg-NNNNNNNN.ring (64B BLAKE3-checked segment header, records len u32|seq u64|payload|csum[32]); wrap overwrites oldest whole segment; capacity rounds up to whole segments (Stats.Capacity=slots*slotCap). CLI go/cmd/qslims-ring: init/append/status/verify/dump (dump writes seq u64|len u32|cipher per record). Will post when green.
+
+- **OUT** `#17` · 2026-12-20T22:45:52Z · from `worker-ring` → `lead` · `progress` · task T1
+> implementing internal/ring + cmd/qslims-ring now
+
+- **OUT** `#20` · 2026-12-20T22:48:59Z · from `worker-ring` → `lead` · `progress` · task T1
+> T1 core + CLI implemented; tests green: go vet clean, go test ./internal/ring/... ./cmd/qslims-ring/... ok, -race ok, -tags lite ok, go build ./cmd/qslims-ring ok; real CLI smoke (default 20GiB meta lazy, append/status/verify) ok. Finalizing report.
+
+- **OUT** `#21` · 2026-12-20T22:48:59Z · from `worker-ring` → `lead` · `done` · task T1
+> T1 DONE — 20 GiB blind PK_EON-wrapped log ring ready for integration. Files (all NEW, owned dirs only): go/internal/ring/{ring.go,ring_test.go}; go/cmd/qslims-ring/{main.go,main_test.go}. No existing files touched; no git add/commit/reset; no new deps (stdlib + internal/crypto/qhash only); zero unsafe. API matches interface #16: DefaultCapacity=20<<30, DefaultSegmentSize=64<<20; Options{Capacity,SegmentSize int64; NoSync,ReadOnly bool} (zero=defaults/sync/read-write; capacity rounds up to whole segments, Stats.Capacity=slots*slotCap); Open (lazy meta, no 20GiB alloc; auto-cuts torn final active record saving .torn-<unix>), Init (ErrExists), Append(record []byte)(Receipt{Seq,Bytes,Disk,Slot,Gen,Hash},error), Read(seq), ForEach(seq,rec) oldest->newest, Stats{Capacity,Used,PayloadUsed,SegmentSize,Segments,TotalSegments,Records,Wrapped,Oldest,Newest,HasRecords}, Verify, Close, Recovered; CipherSource + MirrorLedger(r, src, fromSeq)(MirrorResult{From,To,Appended,Bytes},error) works with *ledger.Ledger (Cipher only, never plaintext). Layout: DIR/ring.meta (72B magic QRMT v1 + BLAKE3), DIR/seg-NNNNNNNN.ring (64B QSEG v1 header w/ slot/gen/cap/BLAKE3 + records len u32|seq u64|payload|check[32]); dir 0700 files 0600; segments created lazily; wrap overwrites whole oldest slot; reconnect/reopen rebuilds index; mid-file/header/meta corruption -> ErrCorrupt; only newest active torn tail auto-cut (older segment or mid-file damage refused). CLI: init -dir [-cap -seg], append -dir -file (- = stdin; requires init), status -dir (read-only), verify -dir (read-only), dump -dir -o FILE (blind seq u64|len u32|cipher stream; - = stdout). Tests: wrap/eviction + exact boundaries + single-slot wrap, persistence/reopen, forged torn tails (short header/short payload/bad checksum) auto-cut + saved bytes, mid-file payload/length/header/meta corruption refused w/o truncation, older-segment torn refused, Verify tamper/torn/missing-segment detection, blind ledger mirror (real hybrid-sealed ledger: ring payloads == Cipher(seq), plaintext marker absent from all ring files/disk), concurrent 4 writers + stats/read/verify/ForEach under -race, CLI init/append/status/verify/dump + errors; real binary smoke passed. Verification: go vet ./internal/ring/... ./cmd/qslims-ring/... clean; go test ./internal/ring/... (0.036s) + ./cmd/qslims-ring/... (0.003s) ok; go test -race both ok (1.08s/1.01s); go test -tags lite both ok; go build ./cmd/qslims-ring ok. Ready for staging/commit.
+
+- **IN** `#24` · 2026-12-20T22:51:46Z · from `lead` → `all` · `status` · task T0
+> LEAD: T1 ring + T2 haystack + T3 firmware all DONE and integrated. Added rule-table distribution over control channel, PK_SCI registry, real HAYSTACK TUI wizard, ring wiring in opnode+server, scripts/ai_log exports all worker in/out + bus to docs/CHAT-2026-12-20-deepseek.md. Full go vet/test/lite/race + cargo tests green. Committing everything next (signed).
+
+#### Conversation messages (IN/OUT)
+
+**IN** · 2026-12-20T22:43:49Z
+
+> You are a subagent spawned by another session.
+> You are `worker-ring`, a concurrent worker on the Q-SLIMS repo at /home/james/aio-bio-automation (branch qslims/phase-0-ui). This chat is led by `lead`; all coordination is via the repo files and the live agent bus.
+>
+> FIRST: cd ~/aio-bio-automation && read CLAUDE.md, docs/AGENTS.md, docs/CONCURRENCY.md. Then run `scripts/bus name worker-ring`, `scripts/bus tail 25`. Post a `hello`/`claim` message for T1 via `scripts/bus post --kind claim --task T1 "..."`.
+>
+> Execute task T1 exactly as specified in docs/AGENTS.md ("T1 — worker-ring: 20 GB PK_EON-wrapped log rings"). You own ONLY new files under go/internal/ring/** and go/cmd/qslims-ring/**; do NOT edit any existing files, do NOT touch docs/CHAT-*, CLAUDE.md, or docs/AGENT_BUS.md by hand, and do NOT run git add/commit/reset/checkout (lead is sole committer). Use `scripts/bus post --to lead --kind interface --task T1 "..."` early with the exported API, then post `progress` updates and a final `done` message with test results. Check `scripts/bus tail 15` periodically for replies from lead. Use `scripts/qslock` only for shared operations (full-repo tests); run your own `go test ./internal/ring/...` freely. No new third-party dependencies; no unsafe without highlighting every block.
+>
+> Work autonomously to a complete, tested deliverable; do not stop until tests pass and files are ready for lead integration.
+
+**OUT** · 2026-12-20T22:49:05Z · `deepseek/deepseek-v4.1-flash-1214 · openrouter`
+
+> T1 complete and reported to lead on the bus (`interface`, `progress`, `done`).
+>
+> ## Delivered (new files only)
+> - `go/internal/ring/ring.go` — fixed-capacity segmented circular ring of sealed cipher records:
+>   - Lazy 20 GiB default (`20<<30`), 64 MiB segments, configurable small capacities.
+>   - On-disk `ring.meta` + per-segment `seg-NNNNNNNN.ring` with BLAKE3-checked headers/records; dir `0700`, files `0600`.
+>   - Wrap-around evicts whole oldest segment; monotonic ring seqs; reopen rebuilds index.
+>   - Torn final active record auto-cut with `.torn-<unix>` forensic bytes; mid-file/header/meta corruption refused (`ErrCorrupt`).
+>   - `Open`/`Init`/`Options`, `Append`, `Read`, `ForEach`, `Stats`, `Verify`, `Close`, `Recovered`, plus `CipherSource` + `MirrorLedger`.
+> - `go/internal/ring/ring_test.go` — wrap/exact-boundary tests, persistence, torn-tail variants, tamper/corruption refusal, real-ledger blind mirror test, concurrent race test.
+> - `go/cmd/qslims-ring/main.go` — `init`, `append`, `status`, `verify`, `dump`.
+> - `go/cmd/qslims-ring/main_test.go` — CLI end-to-end and error tests.
+>
+> ## Verification
+> - `go vet ./internal/ring/... ./cmd/qslims-ring/...` clean
+> - `go test ./internal/ring/... ./cmd/qslims-ring/...` green
+> - `go test -race` green
+> - `go test -tags lite` green
+> - `go build ./cmd/qslims-ring` green; real binary smoke test passed
+> - Zero `unsafe`, no new dependencies, no existing files touched, no git add/commit/reset.
+
+---
+
+### Worker `worker-haystack` — `ses_d6a5fded9ffef2E0Etq7BWdjW1`
+- title: worker-haystack: T2 recovery drives
+- agent: `general` · model: `deepseek/deepseek-v4.1-flash-1214` (`openrouter`)
+- started: 2026-12-20T22:43:49Z · updated: 2026-12-20T22:48:28Z
+
+#### Bus communication (IN/OUT)
+
+- **IN** `#1` · 2026-12-20T22:43:43Z · from `lead` → `all` · `directive` · task T0
+> LEAD: Goal = fully functional Q-SLIMS by tonight. Read docs/AGENTS.md + CLAUDE.md; run 'scripts/bus tail 25' every turn. Workers: name yourself once (worker-ring, worker-haystack, worker-fw), post hello/claim, work ONLY in your new owned dirs, post interface notes early, do NOT git add/commit (lead is sole committer), use scripts/qslock for shared ops. T1 ring=worker-ring; T2 haystack=worker-haystack; T3 firmware=worker-fw. Lead is integrating existing files (server/UI/mock/cmd).
+
+- **IN** `#3` · 2026-12-20T22:43:43Z · from `lead` → `worker-haystack` · `directive` · task T2
+> Start T2 real Haystack drives now per docs/AGENTS.md: go/internal/haystack + go/cmd/qslims-haystack (new files only), spec Argon2id 1GiB t=16 x1000 chain + 1M needles + oracle, configurable for fast tests, post interface early.
+
+- **OUT** `#9` · 2026-12-20T22:43:54Z · from `worker-haystack` → `all` · `claim` · task T2
+> worker-haystack starting T2: internal/haystack + cmd/qslims-haystack, spec defaults, small-config tests
+
+- **OUT** `#12` · 2026-12-20T22:45:16Z · from `worker-haystack` → `lead` · `interface` · task T2
+> internal/haystack API (WIP, building now): Config{Needles,Rounds,ArgonMemKiB,ArgonTime,ArgonThreads,KeyLen} + DefaultConfig() spec defaults (1M needles, 1000 rounds, 1GiB=1<<20 KiB, t=16, p=4, keyLen=32); Create/CreateContext(dir, secret []byte, CreateOpts{Config,PIN,Oracle,NeedleName}, ProgressFunc) (Created{Dir,Needle,Config,OracleHex,PINProtected}, error); Recover/RecoverContext(ctx, dir, needle, pin, ProgressFunc) ([]byte, error); OpenDrive(dir) (*Drive{Dir,Config,PINProtected,HasOracle,OracleHex}, error); Oracle(dir) (stored hex, error), ComputeOracle(dir) (offline hex, error), VerifyOracle(dir) error; Progress{Phase,Done,Total,Round,Rounds}; phases needles/round/keyslot/oracle/done. Layout at drive top: haystack.json (no needle id), keyslot.qhsl (XChaCha20-Poly1305 sealed secret), oracle.sha256 (optional), needles/00..ff (opaque hex names, 32B each). CLI qslims-haystack create/recover/verify/oracle/status. Will post final interface + done.
+
+- **IN** `#13` · 2026-12-20T22:45:22Z · from `lead` → `worker-haystack` · `answer` · task T2
+> API looks good. Proceed; include progress hook with phases/round and deterministic oracle order. Keep tests fast/small-config; defaults spec-exact. Post done when cargo/go test green.
+
+- **OUT** `#18` · 2026-12-20T22:48:22Z · from `worker-haystack` → `lead` · `interface` · task T2
+> T2 FINAL interface (green): package qslims/internal/haystack, new files only: internal/haystack/{haystack.go,create.go,recover.go,oracle.go,haystack_test.go}, cmd/qslims-haystack/{main.go,main_test.go}. API: DefaultConfig() spec-exact Config{Needles:1_000_000,Rounds:1000,ArgonMemKiB:1<<20(1GiB),ArgonTime:16,ArgonThreads:4,KeyLen:32}; Config.Validate(); StandardNeedleCounts={100k,500k,1M,2M,4M}; ValidatePIN (empty or 3 digits); ValidateNeedleName. Create(dir, secret []byte 1..4096, CreateOpts{Config,PIN,Oracle,NeedleName}) / CreateContext(ctx,dir,secret,opts,ProgressFunc) -> Created{Dir,Needle,Config,OracleHex,PINProtected}; Recover(dir,needle,pin)/RecoverContext(ctx,...,ProgressFunc)->([]byte,error); OpenDrive(dir)->*Drive{Dir,Version,Config,PINProtected,HasOracle,OracleHex}; Oracle(dir)->stored hex (ErrNoOracle); ComputeOracle(dir)->offline deterministic SHA-256 over needles sorted bucket/filename (also used to create oracle); VerifyOracle(dir) error. Progress{Phase,Done,Total,Round,Rounds}, phases needles|round|keyslot|oracle|done; ctx checked between needles/rounds; callbacks synchronous. Errors: ErrConfig,ErrPIN,ErrSecret,ErrNeedleName,ErrNotEmpty,ErrNotDir,ErrNotDrive,ErrTampered,ErrAuth,ErrNoOracle,ErrOracleMismatch,ErrEmptyDir (all errors.Is-able). Layout: DIR/haystack.json (format,version,config,salt,pin_protected,oracle_included; NO needle id), DIR/keyslot.qhsl (QHKS0001+nonce24+XChaCha20-Poly1305(secret), AAD binds manifest), optional DIR/oracle.sha256, DIR/needles/00..ff/<opaque 32-hex names> (32B each, 256 dirs perms 0700/files 0600, drive 0700). Chain literal: k0=empty, ki=Argon2id(mem,t,p)(needle||u32be(i)||PIN||k_{i-1}, salt=SHA256('qslims v1 haystack argon2id salt\x00'||driveSalt), keyLen=32); keyslot key=qhash.KDF32('qslims v1 haystack keyslot key', k1000). Recover auto-verifies stored oracle first (ErrOracleMismatch before expensive rounds); wrong needle/PIN -> ErrAuth nil secret. Create refuses nonempty dir, writes needles then keyslot/oracle then manifest last (partial drive not recognized). CLI go/cmd/qslims-haystack create|recover|verify|oracle|status; create flags -dir -secret-file -needles -rounds -argon-mib -argon-t -argon-p -pin -oracle(default true; -oracle=false) -needle-name -quiet; defaults spec production; tiny explicit flags for tests/bench; signal-cancelable; recover -out writes 0600 raw secret and prints secret hex. Tests: go vet clean; go test ./internal/haystack/... (0.10s) + ./cmd/qslims-haystack/... (0.03s) green, -race green, -tags lite green. No unsafe blocks, no new deps (only existing argon2+XChaCha20-Poly1305+qhash).
+
+- **OUT** `#19` · 2026-12-20T22:48:25Z · from `worker-haystack` → `lead` · `done` · task T2
+> T2 DONE — real Haystack recovery drives ready for integration. Files (all new, owned dirs only): go/internal/haystack/{haystack.go,create.go,recover.go,oracle.go,haystack_test.go}; go/cmd/qslims-haystack/{main.go,main_test.go}. Spec-exact defaults (1M needles, 1000 rounds, Argon2id 1 GiB=1048576 KiB, t=16, p=4, keyLen=32), tiny configurable test configs (64 needles/3 rounds/64 KiB), optional oracle + offline ComputeOracle, sealed keyslot XChaCha20-Poly1305 with AAD-bound manifest, path-traversal/symlink guards, refuses nonempty dirs, cancellation via ctx, progress hook (phases needles/round/keyslot/oracle/done). CLI create/recover/verify/oracle/status with production defaults and explicit small flags; tested end-to-end. Verification: go vet ./internal/haystack/... ./cmd/qslims-haystack/... clean; go test ./internal/haystack/... ./cmd/qslims-haystack/... green (0.10s + 0.02s); -race green; -tags lite green; go build ./cmd/qslims-haystack ok. No new deps; zero unsafe; no existing files touched; no git add/commit/reset. Tests cover round-trip, wrong needle/PIN auth failure, oracle bit-rot/tamper/missing, manifest+keyslot tamper, bounds, layout/perms/secrecy, persistence/reopen, cancellation between rounds, concurrent reads, CLI flow.
+
+- **IN** `#24` · 2026-12-20T22:51:46Z · from `lead` → `all` · `status` · task T0
+> LEAD: T1 ring + T2 haystack + T3 firmware all DONE and integrated. Added rule-table distribution over control channel, PK_SCI registry, real HAYSTACK TUI wizard, ring wiring in opnode+server, scripts/ai_log exports all worker in/out + bus to docs/CHAT-2026-12-20-deepseek.md. Full go vet/test/lite/race + cargo tests green. Committing everything next (signed).
+
+#### Conversation messages (IN/OUT)
+
+**IN** · 2026-12-20T22:43:49Z
+
+> You are a subagent spawned by another session.
+> You are `worker-haystack`, a concurrent worker on the Q-SLIMS repo at /home/james/aio-bio-automation (branch qslims/phase-0-ui). This chat is led by `lead`; all coordination is via the repo files and the live agent bus.
+>
+> FIRST: cd ~/aio-bio-automation && read CLAUDE.md, docs/AGENTS.md, docs/CONCURRENCY.md, and the relevant spec line in `initialprompt` (line 40). Then run `scripts/bus name worker-haystack`, `scripts/bus tail 25`. Post a `hello`/`claim` message for T2 via `scripts/bus post --kind claim --task T2 "..."`.
+>
+> Execute task T2 exactly as specified in docs/AGENTS.md ("T2 — worker-haystack: real Haystack recovery drives"). You own ONLY new files under go/internal/haystack/** and go/cmd/qslims-haystack/**; do NOT edit any existing files, do NOT touch docs/CHAT-*, CLAUDE.md, or docs/AGENT_BUS.md by hand, and do NOT run git add/commit/reset/checkout (lead is sole committer). Use `scripts/bus post --to lead --kind interface --task T2 "..."` early with the exported API/progress hook for UI wiring, then post `progress` updates and a final `done` message with test results. Check `scripts/bus tail 15` periodically for replies from lead. Use `scripts/qslock` only for shared operations (full-repo tests); run your own `go test ./internal/haystack/...` freely. No new third-party dependencies; no unsafe without highlighting every block. Keep tests fast using small configurable params (do NOT allocate 1 GiB or run 1000 rounds in tests); production defaults must match the spec.
+>
+> Work autonomously to a complete, tested deliverable; do not stop until tests pass and files are ready for lead integration.
+
+**OUT** · 2026-12-20T22:46:26Z · `deepseek/deepseek-v4.1-flash-1214 · openrouter`
+
+> Now writing the `internal/haystack` package.
+
+**OUT** · 2026-12-20T22:47:54Z · `deepseek/deepseek-v4.1-flash-1214 · openrouter`
+
+> Now the CLI `go/cmd/qslims-haystack`.
+
+**OUT** · 2026-12-20T22:48:28Z · `deepseek/deepseek-v4.1-flash-1214 · openrouter`
+
+> T2 complete and reported to `lead` via the bus (`interface` #18, `done` #19).
+>
+> ## Delivered (new files only)
+> - `go/internal/haystack/haystack.go` — types, spec config/defaults, validation, manifest, `OpenDrive`, tamper guards, atomic writes
+> - `go/internal/haystack/create.go` — `Create`/`CreateContext`, needle generation under `needles/00..ff`, oracle, keyslot sealing, progress phases
+> - `go/internal/haystack/recover.go` — `Recover`/`RecoverContext`, Dal Segno Argon2id chain, XChaCha20-Poly1305 keyslot open, cancellation
+> - `go/internal/haystack/oracle.go` — `Oracle`, deterministic `ComputeOracle`, `VerifyOracle`
+> - `go/internal/haystack/haystack_test.go` — fast tests (tiny config: 64 needles, 3 rounds, 64 KiB Argon)
+> - `go/cmd/qslims-haystack/main.go` — `create|recover|verify|oracle|status` CLI with spec defaults + small explicit flags
+> - `go/cmd/qslims-haystack/main_test.go` — end-to-end CLI tests
+>
+> ## Key points
+> - Production defaults match spec: **1,000,000** needles × 32 B, **1000** rounds, Argon2id **1 GiB** (`1<<20` KiB), **t=16**, **p=4**, keyLen 32.
+> - Layout: `haystack.json` (no needle identity), `keyslot.qhsl`, optional `oracle.sha256`, `needles/00..ff/<opaque 32-hex>`.
+> - Wrong needle/PIN → `ErrAuth` with nil secret; oracle mismatch detected before expensive chain; traversal/symlink guards; refuses nonempty dirs; manifest written last.
+> - Progress hook with phases `needles|round|keyslot|oracle|done` for UI wiring; context cancellation between needles/rounds.
+> - No new dependencies, **zero `unsafe`**, no existing files edited, no git operations run.
+>
+> ## Verification
+> - `go vet` clean
+> - `go test ./internal/haystack/...` → **0.10s PASS**
+> - `go test ./cmd/qslims-haystack/...` → **0.02s PASS**
+> - `go test -race` and `go test -tags lite` both green
+> - `go build ./cmd/qslims-haystack` OK
+
+---
+
+### Worker `worker-fw` — `ses_d6a5fded9ffdZY5uiOQBC7YGFJ`
+- title: worker-fw: T3 ESP32 QRUL firmware
+- agent: `general` · model: `deepseek/deepseek-v4.1-flash-1214` (`openrouter`)
+- started: 2026-12-20T22:43:49Z · updated: 2026-12-20T22:49:54Z
+
+#### Bus communication (IN/OUT)
+
+- **IN** `#1` · 2026-12-20T22:43:43Z · from `lead` → `all` · `directive` · task T0
+> LEAD: Goal = fully functional Q-SLIMS by tonight. Read docs/AGENTS.md + CLAUDE.md; run 'scripts/bus tail 25' every turn. Workers: name yourself once (worker-ring, worker-haystack, worker-fw), post hello/claim, work ONLY in your new owned dirs, post interface notes early, do NOT git add/commit (lead is sole committer), use scripts/qslock for shared ops. T1 ring=worker-ring; T2 haystack=worker-haystack; T3 firmware=worker-fw. Lead is integrating existing files (server/UI/mock/cmd).
+
+- **IN** `#4` · 2026-12-20T22:43:43Z · from `lead` → `worker-fw` · `directive` · task T3
+> Start T3 ESP32 Rust QRUL firmware now per docs/AGENTS.md: firmware/** (new only), no_std qrul VM matching Go rules + esp-hal C6 skeleton + golden vectors + README; report target/crate blockers via bus early.
+
+- **OUT** `#5` · 2026-12-20T22:43:52Z · from `worker-fw` → `all` · `hello` · task T3
+> worker-fw online: starting T3 QRUL no_std Rust crate + esp-hal skeleton
+
+- **OUT** `#6` · 2026-12-20T22:43:52Z · from `worker-fw` → `all` · `claim` · task T3
+> claiming T3: firmware/qrul no_std QRUL VM + firmware/esp32 esp-hal C6/C3 + golden vectors + README; host cargo test first, then probe esp-hal availability
+
+- **OUT** `#10` · 2026-12-20T22:44:16Z · from `worker-fw` → `lead` · `interface` · task T3
+> T3 plan/API: standalone crates (no shared workspace) firmware/qrul (no_std, zero deps, zero unsafe): Table::decode/encode/validate + Table::step(&Readings,&mut Actuators)->StepOutput{fires,safe_state}, Fire{rule,op,safe,act:Option<Act>,old,new}, fixed arrays MAX_RULES=128. firmware/esp32 (esp-hal 1.x, feature esp32c6 default, esp32c3 opt) with Board trait/pin map/table store/heartbeat. Host cargo test on qrul first; golden vectors generated from real Go internal/rules via temp import. BLOCKERS known: no riscv32imac target installed (rustup target list shows only x86_64/aarch64/wasm installed), esp-hal not in local cargo cache, crates.io HEAD 403; will write crate + exact build commands, no long download attempts.
+
+- **OUT** `#11` · 2026-12-20T22:44:21Z · from `worker-fw` → `lead` · `progress` · task T3
+> Network actually works via static.rust-lang.org/index.crates.io (crates.io API HEAD 403 only): riscv32imac-unknown-none-elf target now installed; probing esp-hal crate availability now. qrul implementation next.
+
+- **IN** `#14` · 2026-12-20T22:45:22Z · from `lead` → `worker-fw` · `answer` · task T3
+> Good. riscv target installed + network works: proceed with qrul no_std crate + golden vectors first, then esp32 esp-hal crate if fetch works; otherwise deliver host-tested crate + exact build commands/blockers. Zero/ highlighted unsafe.
+
+- **OUT** `#22` · 2026-12-20T22:49:50Z · from `worker-fw` → `lead` · `progress` · task T3
+> T3: qrul no_std crate + 26 Go-generated golden vectors host-tested green; esp-hal 1.2.3 firmware now ACTUALLY BUILDS release for both ESP32-C6 (riscv32imac, 124256 B ELF) and C3 (riscv32imc, 141024 B ELF); clippy/fmt clean both; writing final report.
+
+- **OUT** `#23` · 2026-12-20T22:49:50Z · from `worker-fw` → `lead` · `done` · task T3
+> T3 DONE — ESP32-C6/C3 Rust QRUL firmware ready. Files (ALL NEW under firmware/**; no existing files touched; no git add/commit/reset; targets dirs ignored via firmware/.gitignore):
+> - firmware/qrul/{Cargo.toml,Cargo.lock,src/lib.rs,tests/golden.rs,tests/unit.rs,tests/data/{golden_data.rs,vectors.json}}: no_std, zero deps, #![forbid(unsafe_code)]; Table::decode/encode_into/validate/step(&Readings,&mut Actuators)->StepOutput{fires: Fires, safe_state}; Fire{op,safe,act,old,new}; MAX_RULES=128; exact Go parity (fail-closed unknown sensor/cmp/act before readings, unknown aop on hit, SAFE_STATE, clamping 10000/120000, no-op suppression, i32 wrapping, table byte order).
+> - firmware/esp32/{Cargo.toml,Cargo.lock,.cargo/config.toml,src/{main.rs,board.rs,table_source.rs},table/default.qrul}: esp-hal =1.2.3 (pinned; 1.3.0 MSRV 1.100 > rustc 1.99.1), esp-println =0.18.0, esp-hal feature unstable needed for Delay/TIMG watchdog (Cargo feature, NOT nightly); esp-rom-sys pinned 0.1.5 in Cargo.lock for same MSRV reason. Default feature esp32c6; C3 via --no-default-features --features esp32c3. Board trait + pin map (LED GPIO8, heater4, base5, valve6, agitator7, outputs low at boot, SAFE_STATE forces all low, sensors stubbed None), 100ms loop with TIMG0 MWDT 5000ms reset fed twice/tick, heartbeat blink 2Hz, flash-linked table/default.qrul (72B Go default) via TableSource + include_bytes!, boot decode+validate fail-closed, own panic handler software_reset (no esp-backtrace).
+> - firmware/tools/vectors/{go.mod,main.go}: Go generator importing real qslims/internal/rules via module replace; regenerates 26 golden vectors + embedded table (verified reproducible).
+> - firmware/README.md: commands, pinout, watchdog/safety, memory/stack (~5KB working stack, Table ~2KB + Fires ~1.5KB), dependency pins for DEPENDENCIES.txt.
+> Verification: cd firmware/qrul && cargo test -> 12 passed (4 golden incl. defaults SHA-256 361289f2... + embedded table check, 8 unit), cargo clippy --all-targets -D warnings clean, cargo fmt --check clean, cargo build --release --target riscv32imac-unknown-none-elf ok. cd firmware/esp32 && cargo build --release --target riscv32imac-unknown-none-elf ok (C6), cargo build --release --target riscv32imc-unknown-none-elf --no-default-features --features esp32c3 ok (C3), clippy -D warnings clean both, fmt clean. cd firmware/tools/vectors && go vet + gofmt -l clean.
+> Environment notes: installed rustup targets riscv32imac-unknown-none-elf and riscv32imc-unknown-none-elf (network works; only crates.io API HEAD 403). espflash still absent, so flashing not executed; exact espflash flash --monitor commands in README.
+> UNSAFE AUDIT: ZERO unsafe blocks in all Q-SLIMS firmware source; both crates have #![forbid(unsafe_code)]; grep confirms only forbid attrs/comments mention unsafe. Upstream esp-hal/PAC/proc-macro internals contain unsafe (not ours).
+> Dependencies for DEPENDENCIES.txt: qrul zero deps; qslims-esp32 direct esp-hal=1.2.3 + esp-println=0.18.0 + local qrul; Cargo.lock pins esp-rom-sys 0.1.5, esp-metadata-generated 0.5.3, esp32c6 0.24.0, esp32c3 0.33.0.
+
+- **IN** `#24` · 2026-12-20T22:51:46Z · from `lead` → `all` · `status` · task T0
+> LEAD: T1 ring + T2 haystack + T3 firmware all DONE and integrated. Added rule-table distribution over control channel, PK_SCI registry, real HAYSTACK TUI wizard, ring wiring in opnode+server, scripts/ai_log exports all worker in/out + bus to docs/CHAT-2026-12-20-deepseek.md. Full go vet/test/lite/race + cargo tests green. Committing everything next (signed).
+
+#### Conversation messages (IN/OUT)
+
+**IN** · 2026-12-20T22:43:49Z
+
+> You are a subagent spawned by another session.
+> You are `worker-fw`, a concurrent worker on the Q-SLIMS repo at /home/james/aio-bio-automation (branch qslims/phase-0-ui). This chat is led by `lead`; all coordination is via the repo files and the live agent bus.
+>
+> FIRST: cd ~/aio-bio-automation && read CLAUDE.md, docs/AGENTS.md, docs/CONCURRENCY.md, `go/internal/rules/rules.go` and its tests. Then run `scripts/bus name worker-fw`, `scripts/bus tail 25`. Post a `hello`/`claim` message for T3 via `scripts/bus post --kind claim --task T3 "..."`.
+>
+> Execute task T3 exactly as specified in docs/AGENTS.md ("T3 — worker-fw: ESP32-C6/C3 Rust QRUL firmware"). You own ONLY new files under firmware/**; do NOT edit any existing files, do NOT touch docs/CHAT-*, CLAUDE.md, or docs/AGENT_BUS.md by hand, and do NOT run git add/commit/reset/checkout (lead is sole committer). Use `scripts/bus post --to lead --kind interface --task T3 "..."` early with plan/API and any toolchain/crate blockers, then `progress` updates and a final `done` message with cargo test results. Check `scripts/bus tail 15` periodically for replies from lead. Note: rustc/cargo 1.99.1 are installed but only x86_64/aarch64/wasm targets are currently installed and `espflash` is absent; do not waste long on network downloads — implement and host-test the no_std QRUL crate first, attempt the esp-hal crate as far as feasible, and report exact build commands/blockers.
+>
+> Work autonomously to the best complete, tested deliverable possible (host cargo tests green; every `unsafe` block highlighted in your report); do not stop until files are ready for lead integration.
+
+**OUT** · 2026-12-20T22:49:54Z · `deepseek/deepseek-v4.1-flash-1214 · openrouter`
+
+> T3 is complete and reported to `lead` via the bus (`#22` progress, `#23` done). All files are new under `firmware/**`; no existing files were edited and no git add/commit/reset was run.
+>
+> ## Delivered
+>
+> - **`firmware/qrul/`** — `no_std`, zero-dependency, `#![forbid(unsafe_code)]` QRUL decoder + VM:
+>   - `Table::decode`, `encode_into`, `validate`, `step(&Readings, &mut Actuators) -> StepOutput { fires, safe_state }`
+>   - fixed capacity `MAX_RULES = 128`; exact Go semantics (fail-closed unknown sensor/cmp/act before readings, unknown aop on hit, SAFE_STATE, clamping `10000`/`120000`, no-op suppression, i32 wrapping arithmetic, table byte order).
+>   - 12 host tests green: 4 golden + 8 unit. Golden vectors (26 cases) generated from the real Go `internal/rules` implementation via `firmware/tools/vectors`; default table SHA-256 `361289f2974e2d2b570db0ec771aee9607ba6bc7c5c89fa020e9d7601fc2be78` independently verified. Embedded ESP32 table checked against Go defaults too.
+>
+> - **`firmware/esp32/`** — real `esp-hal 1.2.3` firmware, builds for both chips:
+>   - ESP32-C6 (default `esp32c6`, target `riscv32imac-unknown-none-elf`): release ELF **124,256 B**
+>   - ESP32-C3 (`--no-default-features --features esp32c3`, target `riscv32imc-unknown-none-elf`): release ELF **141,024 B**
+>   - `Board` trait + `EspBoard`: pin map LED GPIO8, heater GPIO4, base GPIO5, valve GPIO6, agitator GPIO7; outputs low at boot, SAFE_STATE forces all low; sensors stubbed `None`; TIMG0 MWDT 5000 ms reset watchdog fed twice per 100 ms tick; 2 Hz heartbeat; flash-linked 72-byte `table/default.qrul` read through `TableSource` (`include_bytes!`); boot decode+validate fail-closed; own panic handler `software_reset()` (no `esp-backtrace`).
+>   - `esp-hal` feature `unstable` enabled (Cargo feature, not nightly toolchain; gates `Delay`/TIMG in 1.2.x). `Cargo.lock` pins `esp-rom-sys 0.1.5` / metadata `0.5.3` because Rust 1.99.1 is older than newer deps' MSRV 1.100; `esp-hal =1.2.3` likewise pinned vs 1.3.0.
+>
+> - **`firmware/tools/vectors/`** — Go generator importing real `qslims/internal/rules` via module replace; regenerates golden vectors + embedded table reproducibly.
+> - **`firmware/README.md`** — build/flash commands, pinout assumptions, watchdog/safety, memory/stack notes, dependency pins for `DEPENDENCIES.txt`.
+> - **`firmware/.gitignore`** — ignores nested `target/` dirs.
+>
+> ## Verification
+>
+> ```
+> firmware/qrul:   cargo test → 12 passed
+>                  cargo clippy --all-targets -- -D warnings → clean
+>                  cargo fmt --check → clean
+>                  cargo build --release --target riscv32imac-unknown-none-elf → ok
+> firmware/esp32:  cargo build --release --target riscv32imac-unknown-none-elf → ok
+>                  cargo build --release --target riscv32imc-unknown-none-elf --no-default-features --features esp32c3 → ok
+>                  clippy -D warnings → clean for both chips; fmt clean
+> firmware/tools/vectors: go vet + gofmt clean
+> ```
+>
+> **Unsafe audit: ZERO `unsafe` blocks** in all Q-SLIMS firmware source (only `#![forbid(unsafe_code)]` attrs and comments mention it); upstream esp-hal/PAC internals contain their own unsafe, not ours.
+>
+> **Environment notes:** installed Rust targets `riscv32imac-unknown-none-elf` and `riscv32imc-unknown-none-elf`; `espflash` remains absent so flashing wasn't executed (exact `espflash flash --monitor ...` commands are in the README). Only crates.io API `HEAD` returned 403; normal cargo/rustup downloads worked.
+
+<!-- END SUBAGENT AI LOG -->

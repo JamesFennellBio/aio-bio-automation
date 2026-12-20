@@ -59,3 +59,10 @@ scripts/qslock run --wait 300 --task "test" -- go test ./...
 7. **Chat logs**: each session keeps its own transcript file (this session:
    `docs/CHAT-2026-12-20-deepseek.md`); append under the same mutex so
    concurrent writers don't clobber each other.
+
+## AI log export
+
+`scripts/ai_log` reads the OpenCode session database (read-only) and the bus file
+to mirror every lead-subagent prompt, bus message, visible response and final
+answer into `docs/CHAT-2026-12-20-deepseek.md` between managed markers. The lead
+runs it before commits; do not hand-edit inside the markers.

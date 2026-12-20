@@ -1,0 +1,33 @@
+[package]
+name = "qslims-esp32"
+version = "0.1.0"
+edition = "2021"
+publish = false
+rust-version = "1.95"
+description = "Q-SLIMS ESP32-C6 / ESP32-C3 node firmware running the QRUL rule table"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+qrul = { path = "../qrul" }
+
+# Pinned to the last stable esp-hal line that builds on Rust 1.99.1.
+# (esp-hal 1.3.x raised its MSRV to Rust 1.100.) No espup is needed.
+# `unstable` is an esp-hal crate feature (not a nightly Rust toolchain):
+# esp-hal 1.2.x gates Delay and the TIMG watchdog driver behind it.
+esp-hal = { version = "=1.2.3", features = ["unstable"] }
+esp-println = { version = "=0.18.0" }
+
+[features]
+default = ["esp32c6"]
+esp32c6 = ["esp-hal/esp32c6", "esp-println/esp32c6"]
+esp32c3 = ["esp-hal/esp32c3", "esp-println/esp32c3"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+[profile.dev]
+panic = "abort"

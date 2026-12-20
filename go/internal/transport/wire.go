@@ -68,6 +68,8 @@ const (
 	MLeafSubmit // opnode → server: sign + submit local ledger leaf pairs
 	MCkptReq    // opnode → server: fetch the current server-signed MMR checkpoint
 	MCoSign     // opnode → server: co-sign a checkpoint (leaves, root)
+	MRulePush   // opnode → server: scientist pushes a signed QRUL rule table
+	MRuleReq    // opnode → server: fetch the current QRUL rule table (empty if none)
 )
 
 var (

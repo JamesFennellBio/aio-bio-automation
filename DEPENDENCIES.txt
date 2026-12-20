@@ -52,9 +52,14 @@ STDLIB DOING THE HEAVY LIFTING (no deps)
   net/http/httputil  the reverse proxy (we wrote it on top of this, no nginx)
   encoding/json  config + theme files (no toml/yaml dep)
 
-RUST CRATES — planned (firmware, phase 6)
-  esp-hal                    HAL for ESP32-C6/C3
-  ml-kem (RustCrypto)        ML-KEM-768
-  chacha20poly1305           AEAD for sealed UDP
-  blake3 (no_std)            KDF/hash
-  heapless                   fixed-size buffers, no allocator surprises
+RUST CRATES — firmware/esp32 (actually built now; see firmware/README.md)
+  esp-hal =1.2.3             HAL for ESP32-C6/C3 (pinned: 1.3.x needs rustc 1.100,
+                             this machine has 1.99.1). Cargo feature "unstable" is
+                             an esp-hal crate feature, NOT nightly Rust.
+                             Provides Delay + TIMG watchdog.
+  esp-println =0.18.0        auto-selected serial logging for boot/fire diagnostics
+  qrul (local crates.io no)  firmware/qrul path crate: no_std, zero deps, zero unsafe
+  Cargo.lock pins esp-rom-sys 0.1.5, esp-metadata-generated 0.5.3, esp32c6 0.24.0,
+                             esp32c3 0.33.0 (MSRV-safe transitive graph)
+  PLANNED later (not added): ml-kem (RustCrypto), chacha20poly1305, blake3 no_std,
+                             heapless for node-side sealed UDP / crypto once wired.

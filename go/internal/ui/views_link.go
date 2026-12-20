@@ -65,7 +65,8 @@ func (m *Model) viewLink(w, h int) Lines {
 			cmd("mkdir -p " + m.Sim.DataDir() + "/link && mv opnode-1.join.json node.key " + m.Sim.DataDir() + "/link/"),
 			cmd("chmod 600 " + m.Sim.DataDir() + "/link/node.key   # and restart"), "",
 			s.Dim.Render("   or: qslims-mock -join FILE.join.json -nodekey FILE"), "",
-			s.Dim.Render("   the bundle holds no secrets: the CA to pin, the server's identity key, an address."),
+			s.Dim.Render("   the bundle holds no secrets: the CA to pin, the server's identity key, an address."), "",
+			s.Dim.Render("   ring: ") + m.linkRing(),
 		}
 	} else {
 		b := v.B
@@ -107,6 +108,7 @@ func (m *Model) viewLink(w, h int) Lines {
 				kv("in", s.Base.Render(fmt.Sprintf("%d acks + %d chaff", v.Acks, v.ChaffIn))+s.Dim.Render(" = ")+s.Gold.Render(pct(v.ChaffIn, v.Acks+v.ChaffIn))+s.Dim.Render(" chaff · ")+badCount(m, v.Bad)),
 				kv("root", s.Base.Render(fmt.Sprintf("local ledger %d entries, signed + reported %s", v.RootLen, ago(v.RootAt)))),
 				kv("mmr", m.linkMMR(v)),
+				kv("ring", m.linkRing()),
 				"")
 		}
 		body = append(body, s.Bold.Render("   NODES")+s.Dim.Render("  (the server's view)"))
@@ -143,7 +145,8 @@ func (m *Model) viewLink(w, h int) Lines {
 		}
 		body = append(body, "",
 			s.Dim.Render("   the server sequences every opnode's open + cipher leaf hashes into one shared MMR;"),
-			s.Dim.Render("   each opnode verifies the server's checkpoint signature and co-signs it (✓ = quorum)."))
+			s.Dim.Render("   each opnode verifies the server's checkpoint signature and co-signs it (✓ = quorum)."),
+			s.Dim.Render("   ring: ")+m.linkRing())
 	}
 	box := s.Box(Thick, s.Gold.Render(" ☍ LINK ")+m.linkState(v)+s.Base.Render(" "), s.Dim.Render("real · internal/link"), body, bw, min(h, len(body)+2))
 	var out Lines
@@ -151,6 +154,21 @@ func (m *Model) viewLink(w, h int) Lines {
 		out = append(out, s.center(l, w))
 	}
 	return out
+}
+
+// linkRing: the blind 20 GiB PK_EON-wrapped log ring on this opnode.
+func (m *Model) linkRing() string {
+	s := m.S
+	st, ok := m.Sim.RingStats()
+	if !ok {
+		return s.Dim.Render("— disabled —")
+	}
+	if !st.HasRecords {
+		return s.Base.Render(fmt.Sprintf("blind PK_EON ring · empty · cap %s", humanBytes(int(st.Capacity))))
+	}
+	return s.Base.Render(fmt.Sprintf("blind PK_EON ring %s / %s · %d sealed records",
+		humanBytes(int(st.PayloadUsed)), humanBytes(int(st.Capacity)), st.Records)) +
+		s.Dim.Render(fmt.Sprintf(" · %d segments · wrapped %d×", st.Segments, st.Wrapped))
 }
 
 // linkMMR: the server-sequenced shared MMR checkpoint + co-sign state.

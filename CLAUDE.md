@@ -23,12 +23,19 @@ response by the Stop hook in `.claude/settings.json` → `go/cmd/chatlog`).
   `scripts/qslock release` when done (or `scripts/qslock run --wait 300 -- CMD…`
   for one-shot commands). Lock lives in `.git/qslocks` (never committed, shared
   across worktrees); stale leases expire after TTL. Protocol: `docs/CONCURRENCY.md`.
+- **Multi-agent build (lead + workers):** READ `docs/AGENTS.md` for task ownership
+  and run `scripts/bus tail 25` at the start of every turn for live messages.
+  Register with `scripts/bus name <role>`; post `hello`/`progress`/`interface`/
+  `question`/`done`; edit only your owned dirs; lead integrates and is sole
+  committer. Live bus file: `docs/AGENT_BUS.md` (`scripts/bus`, own flock lock).
 
 ## Layout
 ```
-go/cmd/qslims-mock     opnode TUI: SIMULATED reactors, REAL ledger/rules/files/vault/eon
-go/cmd/qslims-server   init | enroll | bundle | revoke | nodes | run | ping (proxy + server, one binary)
+go/cmd/qslims-mock     opnode TUI: SIMULATED reactors, REAL ledger/rules/files/vault/eon/link/ring
+go/cmd/qslims-server   init | enroll | bundle | revoke | nodes | sci | rules | run | ping (proxy + server)
 go/cmd/qslims-altar    airgapped Eon Ceremony: ceremony | verify | recover (-ledger)
+go/cmd/qslims-ring     20 GiB blind PK_EON ring CLI: init | append | status | verify | dump
+go/cmd/qslims-haystack Haystack drive CLI: create | recover | verify | oracle | status
 go/cmd/chatlog         builds docs/CHATLOG.txt from ~/.claude session JSONL
 go/internal/crypto     qhash (BLAKE3 fast / SHA-256 secure / BLAKE3-KDF), pw (Argon2id 1 GiB t=4;
                        lite: scrypt 2^17), sss (GF(2^8) Shamir + "ᚱ1:" paper runes), hybrid
@@ -40,6 +47,10 @@ go/internal/ledger     append-only sealed records, 2 leaves/entry (open + cipher
 go/internal/eon        Forge/Recover/manifest (eon-N.public.json: PK_EON + rune SHA-256s)
 go/internal/canon      server-sequenced canonical MMR: leaf-pair sequencing, equivocation/gap refusal,
                        persistence (canon/leaves.jsonl), proofs; checkpoints co-signed by opnodes
+go/internal/ring       fixed-capacity segmented circular ring of blind PK_EON cipher envelopes
+                       (20 GiB default, lazy 64 MiB segments, wrap, torn-tail cut, MirrorLedger)
+go/internal/haystack   real Haystack recovery drives: 1M needles, Dal Segno Argon2id chain, oracle,
+                       sealed keyslot (spec defaults; small configs for tests)
 go/internal/rules      DSL → 13-byte fixed-point bytecode "QRUL" table → VM (fail closed)
 go/internal/vault      LUKS-style: MK + 32 keyslots, per-object STREAM XChaCha20-Poly1305
 go/internal/files      Store interface: Plain dir | Vaulted (RAM-fs checkout for $EDITOR)
@@ -58,6 +69,10 @@ go/internal/ui         TUI: app.go (keys/actions), views*.go, vault_ui.go, actio
 go/internal/tty        /dev/tty + TIOCSPGRP foreground (needed under air)
 docs/MOCKUPS.txt       generated screen drawings · docs/themes/ example theme
 docs/CONCURRENCY.md    multi-session mutex protocol · scripts/qslock lease-mutex CLI
+docs/AGENTS.md         multi-agent build plan: task ownership + interfaces + completion log
+docs/AGENT_BUS.md      live append-only agent message bus (scripts/bus)
+scripts/ai_log         exports subagent in/out + bus into docs/CHAT-2026-12-20-deepseek.md
+firmware/              Rust ESP32-C6/C3 firmware: qrul no_std VM + esp-hal 1.2.3 crate + README
 ```
 Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `rules.txt`,
 `eon/` (drop the Altar's manifest here), `DEV-ONLY-INSECURE-*` keys (mock only).
@@ -83,7 +98,41 @@ Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `ru
 - The sim's DO wave swings ±7: tests pin readings instead of assuming R7 fires.
 - Argon2id 1 GiB slot ≈ 1.1 s here; scrypt lite ≈ 0.33 s. KDFs run off the UI thread.
 
-## Status (2026-12-20, day 3) — server-sequenced MMR + wire packet (working tree; commit pending)
+## Status (2026-12-20, day 3) — multi-agent build: ring + haystack + firmware + rule distribution
+Done (multi-agent, 4 sessions via `scripts/bus` / `docs/AGENTS.md`):
+- **T1 ring** (`internal/ring` + `cmd/qslims-ring`): fixed-capacity segmented circular ring
+  (20 GiB default lazy; 64 MiB segments; wrap evicts oldest whole segment; BLAKE3-checked
+  headers/records; torn-tail cut; `MirrorLedger` only sealed cipher envelopes). Wired into
+  opnode (`-ring-cap/-ring-seg`, `DATA/ring`, `Sim.Ring`, LINK ring line) and server run;
+  `ui.TestRingWiring`.
+- **T2 Haystack** (`internal/haystack` + `cmd/qslims-haystack`): spec-exact defaults (1M×32B
+  needles, 1000 rounds, Argon2id 1 GiB t=16 p=4), Dal Segno chain, optional SHA-256 oracle,
+  XChaCha20-Poly1305 keyslot with AAD-bound manifest, traversal guards, progress/cancel hooks.
+  HAYSTACK TUI wizard now real async creation (PIN prompt, oracle, live phase progress, real
+  needle/oracle/fingerprint, ledger seal, cancel); `:haystack DIR` sets target; tests
+  `TestHaystackWizardWiring`/`TestHaystackCancel`.
+- **T3 firmware** (`firmware/`): `qrul` no_std zero-dep zero-unsafe QRUL VM (12 host tests,
+  26 Go-generated golden vectors, exact Go parity); `esp32` esp-hal 1.2.3 firmware builds
+  ESP32-C6 (`riscv32imac`) and C3 (`riscv32imc`) release ELFs (pins/README; sensors stubbed;
+  5 s watchdog, SAFE_STATE forces outputs low; no espflash installed so not flashed).
+- **Rule distribution**: `MRulePush`/`MRuleReq` over control channel; server verifies QRUL +
+  opnode-signed table, stores `DIR/rules.qrul`, logs `rule.push`, serves to all nodes; mock
+  linksim pushes local tables and applies server tables on UI thread; `TestRuleDistribution`.
+- **PK_SCI registry**: `DIR/scientists.json`, `qslims-server sci add/list/rm` (`-keyout`
+  generates 32-byte hybrid seed file); server ledger seals to PK_EON + all PK_SCI keys;
+  `TestScientists`; `qslims-server rules` prints current distributed table.
+- **Agent infra**: `scripts/bus` + `docs/AGENT_BUS.md` live message bus; `scripts/qslock` +
+  `docs/CONCURRENCY.md` repo-wide lease mutex; `docs/AGENTS.md` four-session task board;
+  `scripts/ai_log` exports every worker's in/out + bus messages into the tracked AI transcript
+  `docs/CHAT-2026-12-20-deepseek.md`.
+- **Tests:** `go vet`, `go test ./...`, `-tags lite`, race on canon/transport/ledger/server,
+  `cargo test` in firmware/qrul (12 passed) and ESP release builds all green. No `unsafe`
+  blocks in any Q-SLIMS source (firmware crates `#![forbid(unsafe_code)]`).
+Still open: FIDO2 passkeys (cgo build tag), real opnode prompted unlock (dev keyfile still in
+mock), haystack recovery UI (CLI exists), hardware sensors/flashing, admin beyond rules, h2
+HTTP side, Windows flock, MOCKUPS refresh, ledger entry batching.
+
+Previous day-3 detail:
 Done:
 - **Canonical shared MMR** (`internal/canon`, `DIR/canon/leaves.jsonl`): the server sequences
   every opnode's ledger leaf pairs (open hash + cipher hash) in arrival order into ONE
@@ -114,8 +163,7 @@ Done:
   `ui.TestLinkWire` waits for checkpoint agreement and checks new LINK strings.
   `go vet ./...`, `go test ./...`, `go test -tags lite ./...`, race on
   canon/transport/ledger/server all green. No `unsafe` blocks.
-Next: **20 GB PK_EON-wrapped log rings per scientist** (spec: blind cipher logs, k/n
-recovery from runes), then the later list below.
+Next: FIDO2 passkeys, hardware integration, MOCKUPS refresh; later list below.
 
 ## Status (2026-12-19, end of day 2) — phase 3 b787d1e + LINK view fe4114d, signed & pushed
 LINK tab (9th, before SETTINGS; Boomer grid now 2×5): real link via mock/linksim.go

@@ -31,6 +31,7 @@ import (
 	"qslims/internal/crypto/qhash"
 	"qslims/internal/crypto/sig"
 	"qslims/internal/pki"
+	"qslims/internal/rules"
 	"qslims/internal/transport"
 )
 
@@ -77,19 +78,23 @@ type ckptState struct {
 }
 
 type Server struct {
-	c       Config
-	signer  *sig.Signer
-	pq      bool
-	mu      sync.Mutex
-	nodes   map[string]*node
-	byID    map[[8]byte]*sess
-	canon   *canon.Store
-	ckpt    *ckptState
-	cosigns map[ckptKey]map[string][]byte
-	agreed  map[ckptKey]bool
-	pc      net.PacketConn
-	stop    chan struct{}
-	once    sync.Once
+	c         Config
+	signer    *sig.Signer
+	pq        bool
+	mu        sync.Mutex
+	nodes     map[string]*node
+	byID      map[[8]byte]*sess
+	canon     *canon.Store
+	ckpt      *ckptState
+	cosigns   map[ckptKey]map[string][]byte
+	agreed    map[ckptKey]bool
+	ruleBytes []byte
+	ruleHash  string
+	ruleFrom  string
+	ruleAt    time.Time
+	pc        net.PacketConn
+	stop      chan struct{}
+	once      sync.Once
 }
 
 type enrolled struct {
@@ -187,7 +192,66 @@ func Open(c Config) (*Server, error) {
 		cs.Close()
 		return nil, err
 	}
+	if err := s.loadRules(); err != nil {
+		cs.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+const ruleFile = "rules.qrul"
+
+func (s *Server) loadRules() error {
+	b, err := os.ReadFile(filepath.Join(s.c.Dir, ruleFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	t, err := rules.Decode(b)
+	if err != nil {
+		return fmt.Errorf("server: %s: %w", ruleFile, err)
+	}
+	s.ruleBytes, s.ruleHash, s.ruleFrom, s.ruleAt = b, t.Hash(), "disk", time.Now().UTC()
+	return nil
+}
+
+func (s *Server) storeRule(nodeName string, raw []byte) (string, error) {
+	if len(raw) == 0 || len(raw) > transport.MaxRuleTable {
+		return "", transport.ErrFrame
+	}
+	t, err := rules.Decode(raw)
+	if err != nil {
+		return "", err
+	}
+	h := t.Hash()
+	s.mu.Lock()
+	if s.ruleHash == h && bytesEq(s.ruleBytes, raw) {
+		s.mu.Unlock()
+		return h, nil
+	}
+	path := filepath.Join(s.c.Dir, ruleFile)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		s.mu.Unlock()
+		return "", err
+	}
+	s.ruleBytes, s.ruleHash, s.ruleFrom, s.ruleAt = append([]byte(nil), raw...), h, nodeName, time.Now().UTC()
+	s.mu.Unlock()
+	s.c.Event("rule.push", fmt.Sprintf("rule table %s… · %d rules · %d B · from %s", h[:16], len(t.Rules), len(raw), nodeName))
+	return h, nil
+}
+
+// RuleTable: the current server-distributed QRUL table (nil if none yet).
+func (s *Server) RuleTable() (raw []byte, hash, from string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]byte(nil), s.ruleBytes...), s.ruleHash, s.ruleFrom, s.ruleAt
 }
 
 type cosignRec struct {
@@ -566,6 +630,31 @@ func (s *Server) loop(c *tls.Conn, n *node) bool {
 			}
 			j, _ := json.Marshal(cp)
 			if srvFrame(c, transport.MStatus, j) != nil {
+				return false
+			}
+		case transport.MRulePush:
+			d := transport.Dec{B: b}
+			tbl, sg := d.Bytes(), d.Bytes()
+			if d.Done() != nil || len(tbl) == 0 || len(tbl) > transport.MaxRuleTable {
+				srvFrame(c, transport.MError, []byte("bad rule table push"))
+				return false
+			}
+			if err := sig.Verify(n.key, transport.PurposeRules, tbl, sg, s.c.RequirePQ); err != nil {
+				srvFrame(c, transport.MError, []byte("rule table signature invalid"))
+				s.c.Event("node.fault", n.name+": forged rule table")
+				return false
+			}
+			h, err := s.storeRule(n.name, tbl)
+			if err != nil {
+				srvFrame(c, transport.MError, []byte(err.Error()))
+				return false
+			}
+			if srvFrame(c, transport.MStatus, []byte(h)) != nil {
+				return false
+			}
+		case transport.MRuleReq:
+			raw, _, _, _ := s.RuleTable()
+			if srvFrame(c, transport.MStatus, raw) != nil {
 				return false
 			}
 		default:

@@ -310,6 +310,14 @@ func (m *Model) realCmd(f []string, raw string) (tea.Cmd, bool) {
 	case "push":
 		m.setTab(TRules)
 		return m.realAction("rule:push:yes"), true
+	case "haystack":
+		m.setTab(THaystack)
+		if len(f) >= 2 {
+			d := rest(1)
+			m.hsDir = d
+			m.say("haystack target → " + d)
+		}
+		return nil, true
 	default:
 		return nil, false
 	}

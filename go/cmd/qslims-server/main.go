@@ -6,6 +6,8 @@
 //	qslims-server bundle -dir D NAME -addr lab.local:7443 [-o NAME.join.json]
 //	qslims-server revoke -dir D NAME
 //	qslims-server nodes  -dir D
+//	qslims-server sci add -dir D NAME (-key HEX | -keyout FILE) | list | rm
+//	qslims-server rules  -dir D
 //	qslims-server ping   -bundle NAME.join.json -key node.key [-for 5s]   (join as that node, report)
 //	qslims-server run    -dir D [-listen :7443] [-udp :7444] [-upstream URL]
 //	                     [-hb 1s] [-timeout 10s] [-chaff 30] [-require-pq]
@@ -39,6 +41,8 @@ import (
 	"qslims/internal/link"
 	"qslims/internal/pki"
 	"qslims/internal/proxy"
+	"qslims/internal/ring"
+	"qslims/internal/rules"
 	"qslims/internal/server"
 	"qslims/internal/transport"
 )
@@ -60,6 +64,10 @@ func main() {
 		err = cmdRevoke(args)
 	case "nodes":
 		err = cmdNodes(args)
+	case "sci":
+		err = cmdSci(args)
+	case "rules":
+		err = cmdRules(args)
 	case "run":
 		err = cmdRun(args)
 	case "ping":
@@ -74,7 +82,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: qslims-server init|enroll|bundle|revoke|nodes|run|ping …  (-h on any)")
+	fmt.Fprintln(os.Stderr, "usage: qslims-server init|enroll|bundle|revoke|nodes|sci|rules|run|ping …  (-h on any)")
 	os.Exit(2)
 }
 
@@ -241,6 +249,99 @@ func cmdRevoke(args []string) error {
 	return s.Revoke(name)
 }
 
+func cmdSci(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: qslims-server sci add NAME -dir D (-key HEX | -keyout FILE) | list -dir D | rm -dir D NAME")
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "add":
+		fs := flag.NewFlagSet("sci add", flag.ExitOnError)
+		dir := fs.String("dir", "", "server directory")
+		key := fs.String("key", "", "the scientist's PK_SCI public key, hex")
+		keyout := fs.String("keyout", "", "generate the scientist's key seed HERE instead (dev/bench: the seed is secret)")
+		replace := fs.Bool("replace", false, "replace an already registered scientist")
+		name, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if *dir == "" || name == "" || (*key == "") == (*keyout == "") {
+			return errors.New("sci add -dir D NAME with exactly one of -key HEX or -keyout FILE")
+		}
+		var pub *hybrid.PublicKey
+		if *key != "" {
+			b, err := hex.DecodeString(*key)
+			if err != nil {
+				return err
+			}
+			if pub, err = hybrid.ParsePublicKey(b); err != nil {
+				return err
+			}
+		} else {
+			seed, err := server.NewScientistSeed()
+			if err != nil {
+				return err
+			}
+			f, err := os.OpenFile(*keyout, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				clear(seed)
+				return err
+			}
+			if _, err := f.Write(seed); err != nil {
+				f.Close()
+				clear(seed)
+				return err
+			}
+			if err := f.Close(); err != nil {
+				clear(seed)
+				return err
+			}
+			sk, err := hybrid.FromSeed(seed)
+			clear(seed)
+			if err != nil {
+				return err
+			}
+			pub = sk.Public()
+			fmt.Printf("scientist key seed written to %s (0600). keep it safe; the public key is on the server.\n", *keyout)
+		}
+		s, err := server.AddScientist(*dir, name, pub, *replace)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("scientist %s registered · key_id %s\n  PK_SCI %s\n", s.Name, s.KeyID, s.Key)
+		return nil
+	case "list":
+		fs := flag.NewFlagSet("sci list", flag.ExitOnError)
+		dir := fs.String("dir", "", "server directory")
+		if _, err := parse(fs, rest); err != nil {
+			return err
+		}
+		list, err := server.Scientists(*dir)
+		if err != nil {
+			return err
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(tw, "SCIENTIST\tKEY_ID\tADDED")
+		for _, x := range list {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", x.Name, x.KeyID, x.Added)
+		}
+		return tw.Flush()
+	case "rm":
+		fs := flag.NewFlagSet("sci rm", flag.ExitOnError)
+		dir := fs.String("dir", "", "server directory")
+		name, err := parse(fs, rest)
+		if err != nil {
+			return err
+		}
+		if *dir == "" || name == "" {
+			return errors.New("sci rm -dir D NAME")
+		}
+		return server.RemoveScientist(*dir, name)
+	default:
+		return fmt.Errorf("unknown sci subcommand %q", sub)
+	}
+}
+
 func cmdNodes(args []string) error {
 	fs := flag.NewFlagSet("nodes", flag.ExitOnError)
 	dir := fs.String("dir", "", "server directory")
@@ -292,7 +393,16 @@ func serverLedger(dir string, insecure bool) (*ledger.Ledger, string, error) {
 	default:
 		return nil, "", fmt.Errorf("no eon manifest in %s: run the Eon Ceremony on the Altar and copy eon-N.public.json there (or -insecure-dev-eon for a bench test)", filepath.Join(dir, "eon"))
 	}
-	l, err := ledger.Open(filepath.Join(dir, "ledger"), pk)
+	recipients := []*hybrid.PublicKey{pk}
+	sci, err := server.ScientistKeys(dir)
+	if err != nil {
+		return nil, "", err
+	}
+	recipients = append(recipients, sci...)
+	if len(sci) > 0 {
+		desc += fmt.Sprintf(" + %d PK_SCI", len(sci))
+	}
+	l, err := ledger.Open(filepath.Join(dir, "ledger"), recipients...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -314,6 +424,8 @@ func cmdRun(args []string) error {
 	quorum := fs.Int("quorum", 0, "opnode co-signatures a canonical-MMR checkpoint needs (0 = all online nodes)")
 	reqPQ := fs.Bool("require-pq", false, "refuse nodes whose signatures lack ML-DSA-65")
 	insecure := fs.Bool("insecure-dev-eon", false, "no eon manifest: seal the server ledger to a dev key (bench only)")
+	ringCap := fs.Int64("ring-cap", ring.DefaultCapacity, "blind PK_EON log ring capacity in bytes (0 disables)")
+	ringSeg := fs.Int64("ring-seg", ring.DefaultSegmentSize, "ring segment size in bytes")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -328,6 +440,27 @@ func cmdRun(args []string) error {
 		return err
 	}
 	defer led.Close()
+	var rg *ring.Ring
+	if *ringCap > 0 {
+		rg, err = ring.Open(filepath.Join(*dir, "ring"), ring.Options{Capacity: *ringCap, SegmentSize: *ringSeg})
+		if err != nil {
+			return fmt.Errorf("ring: %w", err)
+		}
+		defer rg.Close()
+		st := rg.Stats()
+		from := uint64(0)
+		if st.HasRecords {
+			from = st.Newest + 1
+		}
+		if from > led.Len() {
+			return fmt.Errorf("server ring is ahead of the ledger (%d > %d)", from, led.Len())
+		}
+		if from < led.Len() {
+			if _, err := ring.MirrorLedger(rg, led, from); err != nil {
+				return fmt.Errorf("ring mirror: %w", err)
+			}
+		}
+	}
 	pc, err := net.ListenPacket("udp", *udpAddr)
 	if err != nil {
 		return err
@@ -344,6 +477,15 @@ func cmdRun(args []string) error {
 		if err != nil {
 			logf("LEDGER WRITE FAILED: %v (%s %s)", err, kind, text)
 			return
+		}
+		if rg != nil {
+			if env, cerr := led.Cipher(r.Seq); cerr == nil {
+				if _, aerr := rg.Append(env); aerr != nil {
+					logf("RING WRITE FAILED: %v", aerr)
+				}
+			} else {
+				logf("RING READ FAILED: %v", cerr)
+			}
 		}
 		logf("⛰#%-6d %-12s %s", r.Seq, kind, text)
 	}
@@ -408,6 +550,33 @@ wait:
 	px.Close()
 	event("server.stop", "shut down")
 	return err
+}
+
+func cmdRules(args []string) error {
+	fs := flag.NewFlagSet("rules", flag.ExitOnError)
+	dir := fs.String("dir", "", "server directory")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	s, err := open(*dir, server.Config{})
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	raw, h, from, at := s.RuleTable()
+	if len(raw) == 0 {
+		fmt.Println("no rule table pushed to this server yet.")
+		return nil
+	}
+	t, err := rules.Decode(raw)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("rule table · sha256 %s · %d rules · %d B · from %s · %s\n", h, len(t.Rules), len(raw), from, at.Local().Format("15:04:05"))
+	for _, r := range t.Rules {
+		fmt.Printf("  0x%02x  %s\n", r.Op, r.Switch())
+	}
+	return nil
 }
 
 func cmdPing(args []string) error {

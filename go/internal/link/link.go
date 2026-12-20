@@ -289,6 +289,38 @@ func (l *Link) Checkpoint() (transport.Checkpoint, error) {
 	return cp, json.Unmarshal(b, &cp)
 }
 
+// PushRules signs and sends a QRUL rule table to the server for distribution
+// to every opnode/ESP. Returns the table hash acknowledged by the server.
+func (l *Link) PushRules(table []byte) (string, error) {
+	if len(table) == 0 || len(table) > transport.MaxRuleTable {
+		return "", transport.ErrFrame
+	}
+	sg, err := l.me.Sign(transport.PurposeRules, table)
+	if err != nil {
+		return "", err
+	}
+	var e transport.Enc
+	e.Bytes(table)
+	e.Bytes(sg)
+	b, err := l.request(transport.MRulePush, e.B)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
+}
+
+// PullRules fetches the server's current QRUL rule table (nil if none yet).
+func (l *Link) PullRules() ([]byte, error) {
+	b, err := l.request(transport.MRuleReq, nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) == 0 {
+		return nil, nil
+	}
+	return append([]byte(nil), b...), nil
+}
+
 // CoSign verifies the server's checkpoint signature against the pinned server
 // identity, signs (leaves, root) with this node's key, and submits it.
 func (l *Link) CoSign(cp transport.Checkpoint) (transport.Checkpoint, error) {

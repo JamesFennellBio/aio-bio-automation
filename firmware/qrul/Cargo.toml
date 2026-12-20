@@ -1,0 +1,13 @@
+[package]
+name = "qrul"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "no_std QRUL rule-table decoder and fail-closed fixed-point VM for Q-SLIMS nodes"
+license = "MIT OR Apache-2.0"
+
+[lib]
+path = "src/lib.rs"
+
+# Deliberately zero dependencies: no allocator, no std, no unsafe.
+[dependencies]

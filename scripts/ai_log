@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""ai_log — export the full in/out of this lead session's subagents into the
+tracked AI transcript docs/CHAT-2026-12-20-deepseek.md.
+
+Reads OpenCode's local SQLite database (~/.local/share/opencode/opencode.db,
+read-only) for the current session and every descendant session, plus the live
+agent bus docs/AGENT_BUS.md, and writes a managed section between:
+
+  <!-- BEGIN SUBAGENT AI LOG ... -->
+  ...
+  <!-- END SUBAGENT AI LOG -->
+
+Each worker section has: identity/model, full initial prompt (IN), bus
+messages (IN/OUT), visible assistant responses (OUT), and final response when
+present. Tool traffic stays in the OpenCode DB / git history.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import sqlite3
+import sys
+from pathlib import Path
+
+ROOT_DEFAULT = os.environ.get("OPENCODE_SESSION_ID", "")
+DB_DEFAULT = Path(os.path.expanduser("~/.local/share/opencode/opencode.db"))
+BUSID_RE = re.compile(r"<!-- busid: (\d+) -->")
+BEGIN = "<!-- BEGIN SUBAGENT AI LOG"
+END = "<!-- END SUBAGENT AI LOG -->"
+
+
+def utc(ms) -> str:
+    if not ms:
+        return "?"
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def find_root(con, root: str) -> str:
+    if root:
+        return root
+    # fallback: newest session whose directory is this repo
+    row = con.execute(
+        "select id from session_v2 where id = ?", (root,)
+    ).fetchone()
+    if row:
+        return row[0]
+    raise SystemExit("ai_log: OPENCODE_SESSION_ID not set; pass --root SESSION_ID")
+
+
+def descendants(con, root: str):
+    out = []
+    todo = [root]
+    while todo:
+        parent = todo.pop(0)
+        for r in con.execute(
+            "select id,parent_id,title,agent,model,directory,time_created,time_updated "
+            "from session_v2 where parent_id=? order by time_created",
+            (parent,),
+        ):
+            out.append(r)
+            todo.append(r["id"])
+    return out
+
+
+def parse_bus(path: Path):
+    if not path.exists():
+        return []
+    text = path.read_text()
+    marks = list(BUSID_RE.finditer(text))
+    entries = []
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        raw = text[m.end() : end].strip()
+        # first line: ### #N · time · from: X · to: Y · kind: K · task: T
+        lines = raw.splitlines()
+        head = lines[0] if lines else ""
+        body = "\n".join(lines[1:]).strip()
+        # strip trailing --- separator
+        if body.endswith("\n---"):
+            body = body[:-4].rstrip()
+        if body.endswith("---"):
+            body = body[:-3].rstrip()
+        hm = re.match(
+            r"^### #(\d+)\s+·\s+(\S+)\s+·\s+from:\s+(\S+)\s+·\s+to:\s+(\S+)\s+·\s+kind:\s+(\S+)(?:\s+·\s+task:\s+(.*))?$",
+            head,
+        )
+        if hm:
+            at, frm, to, kind, task = hm.group(2), hm.group(3), hm.group(4), hm.group(5), hm.group(6) or ""
+        else:
+            at = frm = to = kind = task = ""
+        entries.append(
+            {
+                "id": int(m.group(1)),
+                "at": at,
+                "from": frm,
+                "to": to,
+                "kind": kind,
+                "task": task,
+                "body": body,
+            }
+        )
+    return entries
+
+
+def bus_name_for(sid: str, names_dir: Path):
+    p = names_dir / re.sub(r"[^A-Za-z0-9._-]", "_", sid)[:80]
+    if p.exists():
+        return p.read_text().strip()
+    return ""
+
+
+def message_blocks(con, sid: str):
+    """Yield (kind, at, text, model) for user/assistant messages of a session."""
+    msgs = con.execute(
+        "select id,type,seq,time_created,data from session_message "
+        "where session_id=? and type in ('user','assistant') order by seq",
+        (sid,),
+    ).fetchall()
+    for m in msgs:
+        data = json.loads(m["data"])
+        tms = (data.get("time") or {}).get("completed") or (data.get("time") or {}).get("created") or m["time_created"]
+        at = utc(tms)
+        if m["type"] == "user":
+            text = data.get("text", "").strip()
+            if text:
+                yield ("IN", at, text, "")
+        else:
+            model = data.get("model") or {}
+            mid = model.get("id", "")
+            prov = model.get("providerID", "")
+            ident = f"{mid} · {prov}" if mid else ""
+            parts = con.execute(
+                "select type,data from session_part where message_id=? order by ordinal",
+                (m["id"],),
+            ).fetchall()
+            texts = []
+            for p in parts:
+                if p["type"] == "text":
+                    pd = json.loads(p["data"])
+                    t = (pd.get("text") or "").strip()
+                    if t:
+                        texts.append(t)
+            if texts:
+                yield ("OUT", at, "\n\n".join(texts), ident)
+
+
+def fence_body(s: str) -> str:
+    return "\n".join(("> " + line) if line else ">" for line in s.splitlines())
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=ROOT_DEFAULT, help="lead session id (default $OPENCODE_SESSION_ID)")
+    ap.add_argument("--db", default=str(DB_DEFAULT))
+    ap.add_argument("--out", default="docs/CHAT-2026-12-20-deepseek.md")
+    ap.add_argument("--repo", default=".", help="repo root (for docs/AGENT_BUS.md)")
+    args = ap.parse_args()
+
+    db = Path(args.db)
+    if not db.exists():
+        raise SystemExit(f"ai_log: OpenCode DB not found: {db}")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    root = find_root(con, args.root)
+    repo = Path(args.repo).resolve()
+    common = repo / ".git"
+    names_dir = common / "qslocks" / "agents"
+    bus = parse_bus(repo / "docs" / "AGENT_BUS.md")
+
+    workers = descendants(con, root)
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    lines = [
+        f"{BEGIN} (generated by scripts/ai_log; do not edit inside by hand) -->",
+        f"## Subagent in/out — exported {stamp} (lead `{root}`)",
+        "",
+        "Every concurrent worker's task prompt (IN), live bus messages (IN/OUT), "
+        "visible responses (OUT) and final answer are mirrored here from OpenCode's "
+        "session DB + `docs/AGENT_BUS.md`. Tool traffic remains in the DB / git history.",
+        "",
+    ]
+    total_in = total_out = 0
+    for w in workers:
+        sid = w["id"]
+        name = bus_name_for(sid, names_dir) or w["title"] or sid
+        model = json.loads(w["model"]) if w["model"] else {}
+        mid = model.get("id", "")
+        lines.append(f"---\n\n### Worker `{name}` — `{sid}`")
+        lines.append(f"- title: {w['title']}")
+        lines.append(f"- agent: `{w['agent']}` · model: `{mid}` (`{model.get('providerID','')}`)")
+        lines.append(f"- started: {utc(w['time_created'])} · updated: {utc(w['time_updated'])}")
+        lines.append("")
+        # bus messages involving this worker (from, to, or all + lead)
+        relevant = [
+            b for b in bus
+            if b["from"] == name or b["to"] == name
+            or (b["to"] == "all" and b["from"] in (name, "lead"))
+        ]
+        if relevant:
+            lines.append("#### Bus communication (IN/OUT)")
+            lines.append("")
+            for b in relevant:
+                d = "IN" if b["from"] != name else "OUT"
+                lines.append(
+                    f"- **{d}** `#{b['id']}` · {b['at']} · from `{b['from']}` → `{b['to']}` · "
+                    f"`{b['kind']}`" + (f" · task {b['task']}" if b["task"] else "")
+                )
+                lines.append(fence_body(b["body"]))
+                lines.append("")
+        # messages
+        lines.append("#### Conversation messages (IN/OUT)")
+        lines.append("")
+        for kind, at, text, ident in message_blocks(con, sid):
+            if kind == "IN":
+                lines.append(f"**IN** · {at}")
+                total_in += 1
+            else:
+                lines.append(f"**OUT** · {at}" + (f" · `{ident}`" if ident else ""))
+                total_out += 1
+            lines.append("")
+            lines.append(fence_body(text))
+            lines.append("")
+        if not relevant and not any(True for _ in message_blocks(con, sid)):
+            lines.append("_(no messages captured yet)_")
+            lines.append("")
+    lines.append(END)
+    section = "\n".join(lines) + "\n"
+
+    out = (repo / args.out) if not Path(args.out).is_absolute() else Path(args.out)
+    text = out.read_text() if out.exists() else "# Q-SLIMS session transcript\n"
+    pat = re.compile(
+        r"<!-- BEGIN SUBAGENT AI LOG.*?<!-- END SUBAGENT AI LOG -->\n?", re.DOTALL
+    )
+    if pat.search(text):
+        text = pat.sub(lambda _: section, text, count=1)
+    else:
+        if not text.endswith("\n"):
+            text += "\n"
+        text += "\n---\n\n" + section
+    out.write_text(text)
+    print(
+        f"ai_log: root {root} · {len(workers)} worker session(s) · "
+        f"{total_in} in / {total_out} out · updated {out}"
+    )
+
+
+if __name__ == "__main__":
+    main()

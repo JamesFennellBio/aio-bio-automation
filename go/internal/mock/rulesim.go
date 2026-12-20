@@ -163,7 +163,25 @@ func (s *Sim) Push() error {
 	if n := len(s.Events); n > 0 {
 		s.Pushed.Seq = s.Events[n-1].Seq
 	}
+	s.queueRule(b)
 	return nil
+}
+
+// applyRemoteRules: a QRUL table arrived from the server (via the link) and
+// is now what this opnode's simulated reactors run. UI thread only (Tick).
+func (s *Sim) applyRemoteRules(raw []byte) {
+	t, err := rules.Decode(raw)
+	if err != nil {
+		s.Err = fmt.Errorf("remote rule table: %w", err)
+		return
+	}
+	h := t.Hash()
+	if s.Deployed != nil && s.Deployed.Hash() == h {
+		return
+	}
+	s.Deployed = t
+	s.Pushed = Push{Hash: h, Size: len(raw), Sig: "server→node", At: time.Now()}
+	s.AddLeaf("⚙", fmt.Sprintf("rule table from server · %d rules · %d B · sha256 %s…", len(t.Rules), len(raw), h[:16]))
 }
 
 func (s *Sim) readings(r *Reactor) rules.Readings {

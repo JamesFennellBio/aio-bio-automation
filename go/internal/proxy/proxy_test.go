@@ -44,9 +44,17 @@ func TestPerIPCapAndHandshakeDeadline(t *testing.T) {
 			t.Fatal("idle conn outlived the handshake deadline")
 		}
 	}
+	// the handshake goroutines may still be returning right after the sockets close
+	deadline := time.Now().Add(2 * time.Second)
 	p.Stats.Lock()
-	defer p.Stats.Unlock()
+	for p.Stats.NotPQ < 2 && time.Now().Before(deadline) {
+		p.Stats.Unlock()
+		time.Sleep(10 * time.Millisecond)
+		p.Stats.Lock()
+	}
 	if p.Stats.Refused != 1 || p.Stats.NotPQ != 2 {
+		p.Stats.Unlock()
 		t.Fatalf("refused %d, handshake-failed %d", p.Stats.Refused, p.Stats.NotPQ)
 	}
+	p.Stats.Unlock()
 }
