@@ -228,3 +228,47 @@ Committed the transcript update.
 - This OpenCode chat is fully recorded in/out — with assistant identity, timestamps, every user prompt, every assistant response, and the commit-prompt answers — in `docs/CHAT-2026-12-20-deepseek.md` (tracked in git).
 - `go/cmd/chatlog` works: ran against a temp output, producing `chatlog: 1 session(s), 44 entries → /tmp/opencode/chatlog-test.txt` from the Claude Code session records (`aa76764a`). OpenCode sessions aren't in `~/.claude/projects/...`, so the tracked markdown file is the log for this session.
 - App ledger/event logging tests remain green (`go test ./...` passed earlier this session).
+
+---
+
+## Turn 9 — 2026-12-20T22:34Z
+
+**User:**
+> figure out a way to set up a mutex with another session. to speed up productiobn 3 more sessions of you will be used
+
+**Assistant (DeepSeek V4.1 Flash 1214):**
+
+Set up a repo-wide lease mutex for concurrent sessions.
+
+**Added**
+- **`scripts/qslock`** (executable): lease mutex shared by all sessions/worktrees.
+  - Lock lives at `<git-common-dir>/qslocks/repo.lock` (here `.git/qslocks/repo.lock`), never in the committed tree; all worktrees share it via `git rev-parse --git-common-dir`.
+  - Atomic `mkdir` acquisition; owner metadata (`owner`, `task`, `host`, `pid`, `acquired`, `ttl`, `expires`); owner defaults to `$OPENCODE_SESSION_ID` (each session has its own), override with `QSLOCK_OWNER`/`--owner`.
+  - Commands: `status`, `acquire [--wait SEC] [--ttl SEC] [--task TEXT] [--force]`, `refresh [--ttl SEC]`, `release [--owner ID] [--force]`, `run [flags] -- CMD...` (acquires, runs, releases on exit/signal).
+  - Default lease 1800s (30 min); expired leases (`state: STALE`) auto-takeover; `--wait` polls until released or timeout; `--force` explicit override.
+  - Smoke-tested: exclusive acquire refuses second owner; wait timeout; release-by-other; run cleanup; TTL stale takeover; refresh; status.
+- **`docs/CONCURRENCY.md`**: protocol for the 4 sessions (acquire before any shared write/commit, `run` for one-shot commands, refresh long tasks, release promptly / before idle key-touch wait, never bypass lock).
+- **`CLAUDE.md`**: added the "Concurrent sessions" rule and layout entry so the 3 other sessions pick up the mutex protocol automatically.
+- **Transcript** updated with this turn.
+
+Usage for each session:
+```sh
+scripts/qslock acquire --wait 300 --ttl 1800 --task "what you are doing"
+# ... edit / test ...
+scripts/qslock release
+# or one-shot:
+scripts/qslock run --wait 300 --task "test" -- go test ./...
+```
+No new Go dependencies or `unsafe` blocks.
+
+**User (via commit prompt):** Touch key — commit now (Recommended)
+
+**Assistant (DeepSeek V4.1 Flash 1214):**
+
+Committed the session mutex.
+
+**What the other 3 sessions do**
+- `CLAUDE.md` now instructs every session: acquire `scripts/qslock` before any shared write/commit, release when done; one-shot commands via `scripts/qslock run --wait 300 --task "…" -- CMD…`.
+- Lock state lives in `.git/qslocks/repo.lock`, shared across worktrees, never committed. Owner is each session's `$OPENCODE_SESSION_ID`.
+- Full protocol and commands in `docs/CONCURRENCY.md`.
+- Ledger/chat transcript updated in `docs/CHAT-2026-12-20-deepseek.md`; script smoke-tested (exclusive acquire, wait timeout, run cleanup, TTL stale takeover, refresh, release).

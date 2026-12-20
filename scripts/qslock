@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# qslock — repo-wide lease mutex shared by concurrent Q-SLIMS agent sessions.
+#
+# The lock lives under <git-common-dir>/qslocks/ so every worktree of the repo
+# shares the same mutex, and lock state is never committed. The owner defaults
+# to $OPENCODE_SESSION_ID (each OpenCode session has a distinct one).
+#
+#   scripts/qslock status [--owner ID]
+#   scripts/qslock acquire [--wait SEC] [--ttl SEC] [--task TEXT] [--force]
+#   scripts/qslock refresh [--ttl SEC] [--owner ID]
+#   scripts/qslock release [--owner ID] [--force]
+#   scripts/qslock run [acquire flags] -- COMMAND [ARGS...]
+#
+# acquire exits 1 if held and --wait (default 0) expires. A lease older than
+# --ttl (default 1800s = 30 min) is stale and is taken over automatically.
+# run acquires, runs COMMAND, and always releases on exit (success or failure).
+set -euo pipefail
+
+usage() {
+	cat <<'EOF'
+qslock — repo-wide lease mutex for concurrent Q-SLIMS sessions
+
+usage:
+  qslock status  [--owner ID]
+  qslock acquire [--wait SEC] [--ttl SEC] [--task TEXT] [--owner ID] [--force]
+  qslock refresh [--ttl SEC] [--task TEXT] [--owner ID]
+  qslock release [--owner ID] [--force]
+  qslock run     [--wait SEC] [--ttl SEC] [--task TEXT] [--owner ID] -- COMMAND...
+
+owner defaults to $OPENCODE_SESSION_ID (or $QSLOCK_OWNER, else host-pid-time).
+Lock lives in <git-common-dir>/qslocks/repo.lock; never in the working tree.
+acquire returns 1 on timeout. Expired leases (--ttl, default 1800s) are stolen.
+EOF
+}
+
+die() { printf 'qslock: %s\n' "$*" >&2; exit 1; }
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repo"
+common=$(git rev-parse --git-common-dir)
+case "$common" in
+/*) ;;
+*) common="$root/$common" ;;
+esac
+common=$(cd "$common" && pwd -P)
+base="$common/qslocks"
+lock="$base/repo.lock"
+owner_file="$lock/owner"
+
+default_owner() {
+	if [[ -n "${QSLOCK_OWNER:-}" ]]; then
+		printf '%s' "$QSLOCK_OWNER"
+	elif [[ -n "${OPENCODE_SESSION_ID:-}" ]]; then
+		printf '%s' "$OPENCODE_SESSION_ID"
+	else
+		printf '%s-%s-%s' "$(hostname 2>/dev/null || echo host)" "$$" "$(date +%s)"
+	fi
+}
+
+owner=$(default_owner)
+task="${QSLOCK_TASK:-}"
+wait_s=0
+ttl=1800
+force=0
+
+REST=()
+parse_opts() {
+	REST=()
+	while (($#)); do
+		case "$1" in
+		--wait)
+			(($# >= 2)) || die "--wait needs seconds"
+			wait_s="$2"
+			shift 2
+			;;
+		--ttl)
+			(($# >= 2)) || die "--ttl needs seconds"
+			ttl="$2"
+			shift 2
+			;;
+		--task)
+			(($# >= 2)) || die "--task needs text"
+			task="$2"
+			shift 2
+			;;
+		--owner)
+			(($# >= 2)) || die "--owner needs an id"
+			owner="$2"
+			shift 2
+			;;
+		--force)
+			force=1
+			shift
+			;;
+		--help | -h)
+			usage
+			exit 0
+			;;
+		--)
+			shift
+			break
+			;;
+		-*)
+			die "unknown option: $1"
+			;;
+		*)
+			break
+			;;
+		esac
+	done
+	REST=("$@")
+	[[ "$wait_s" =~ ^[0-9]+$ ]] || die "--wait must be a non-negative integer"
+	[[ "$ttl" =~ ^[0-9]+$ ]] || die "--ttl must be a positive integer"
+	((ttl > 0)) || die "--ttl must be > 0"
+	[[ -n "$owner" ]] || die "empty owner id"
+}
+
+field() { # file key
+	[[ -f "$1" ]] || return 1
+	sed -n "s/^$2=//p" "$1" | head -n 1
+}
+
+write_owner() { # acquired_epoch
+	local acq="$1" now
+	now=$(date +%s)
+	local tmp="$lock/.owner.$$"
+	{
+		printf 'owner=%s\n' "$owner"
+		printf 'task=%s\n' "${task//$'\n'/ }"
+		printf 'host=%s\n' "$(hostname 2>/dev/null || echo unknown)"
+		printf 'pid=%s\n' "$$"
+		printf 'acquired=%s\n' "$acq"
+		printf 'ttl=%s\n' "$ttl"
+		printf 'expires=%s\n' "$((now + ttl))"
+	} >"$tmp"
+	mv "$tmp" "$owner_file"
+}
+
+is_stale() {
+	[[ -d "$lock" ]] || return 1
+	local now exp mt
+	now=$(date +%s)
+	exp=$(field "$owner_file" expires 2>/dev/null || true)
+	if [[ "$exp" =~ ^[0-9]+$ ]]; then
+		if ((now >= exp)); then return 0; else return 1; fi
+	fi
+	# no owner metadata yet: only stale if the empty lock dir is >5s old
+	mt=$(stat -c %Y "$lock" 2>/dev/null || echo "$now")
+	if ((now - mt > 5)); then return 0; else return 1; fi
+}
+
+acquire() {
+	mkdir -p "$base"
+	local deadline=0 started now
+	started=$(date +%s)
+	((wait_s > 0)) && deadline=$((started + wait_s))
+	local last_note=0
+	while :; do
+		if mkdir "$lock" 2>/dev/null; then
+			write_owner "$(date +%s)"
+			local note=""
+			[[ -n "$task" ]] && note=" task=$task"
+			printf 'qslock: acquired by %s (ttl %ss)%s\n' "$owner" "$ttl" "$note" >&2
+			return 0
+		fi
+		now=$(date +%s)
+		local cur_owner cur_task cur_exp
+		cur_owner=$(field "$owner_file" owner 2>/dev/null || true)
+		cur_task=$(field "$owner_file" task 2>/dev/null || true)
+		cur_exp=$(field "$owner_file" expires 2>/dev/null || true)
+		if ((force)) || is_stale; then
+			local aside="$base/stale-$(date +%s)-$$"
+			if mv "$lock" "$aside" 2>/dev/null; then
+				rm -rf "$aside"
+				force=0
+				printf 'qslock: took over stale lock from %s\n' "${cur_owner:-unknown}" >&2
+				continue
+			fi
+			continue
+		fi
+		if ((wait_s <= 0)); then
+			printf 'qslock: held by %s (task: %s, expires %s)\n' \
+				"${cur_owner:-unknown}" "${cur_task:-—}" "${cur_exp:-unknown}" >&2
+			return 1
+		fi
+		if ((now >= deadline)); then
+			printf 'qslock: timed out after %ss waiting for %s (task: %s)\n' \
+				"$wait_s" "${cur_owner:-unknown}" "${cur_task:-—}" >&2
+			return 1
+		fi
+		if ((now - last_note >= 10)); then
+			printf 'qslock: waiting for %s (task: %s)…\n' "${cur_owner:-unknown}" "${cur_task:-—}" >&2
+			last_note=$now
+		fi
+		sleep 1
+	done
+}
+
+check_owner() {
+	[[ -d "$lock" ]] || die "not locked"
+	local cur
+	cur=$(field "$owner_file" owner 2>/dev/null || true)
+	if [[ "$cur" != "$owner" && $force -eq 0 ]]; then
+		die "lock is held by ${cur:-unknown}, not $owner (use --owner ID or --force)"
+	fi
+}
+
+release() {
+	if [[ ! -d "$lock" ]]; then
+		printf 'qslock: already free\n' >&2
+		return 0
+	fi
+	check_owner
+	rm -rf "$lock"
+	printf 'qslock: released by %s\n' "$owner" >&2
+}
+
+refresh() {
+	check_owner
+	local acq
+	acq=$(field "$owner_file" acquired 2>/dev/null || true)
+	[[ "$acq" =~ ^[0-9]+$ ]] || acq=$(date +%s)
+	write_owner "$acq"
+	printf 'qslock: refreshed %s (ttl %ss)\n' "$owner" "$ttl" >&2
+}
+
+status() {
+	if [[ ! -d "$lock" ]]; then
+		printf 'qslock: free (%s)\n' "$lock"
+		return 0
+	fi
+	local now o t h p a e state rem age
+	now=$(date +%s)
+	o=$(field "$owner_file" owner 2>/dev/null || true)
+	t=$(field "$owner_file" task 2>/dev/null || true)
+	h=$(field "$owner_file" host 2>/dev/null || true)
+	p=$(field "$owner_file" pid 2>/dev/null || true)
+	a=$(field "$owner_file" acquired 2>/dev/null || true)
+	e=$(field "$owner_file" expires 2>/dev/null || true)
+	state="HELD"
+	rem="?"
+	age="?"
+	if [[ "$a" =~ ^[0-9]+$ ]]; then age="$((now - a))s"; fi
+	if [[ "$e" =~ ^[0-9]+$ ]]; then
+		rem="$((e - now))s"
+		if ((now >= e)); then state="STALE"; fi
+	fi
+	printf 'lock: %s\n' "$lock"
+	printf 'state: %s\n' "$state"
+	printf 'owner: %s\n' "${o:-unknown}"
+	printf 'task:  %s\n' "${t:-—}"
+	printf 'host:  %s  pid: %s\n' "${h:-unknown}" "${p:-unknown}"
+	printf 'age:   %s  expires-in: %s\n' "$age" "$rem"
+}
+
+cleanup_run() {
+	local rc=$?
+	trap - EXIT INT TERM
+	if [[ -f "$owner_file" ]] && [[ "$(field "$owner_file" owner 2>/dev/null || true)" == "$owner" ]]; then
+		rm -rf "$lock"
+	fi
+	exit "$rc"
+}
+
+cmd="${1:-}"
+(($# > 0)) && shift || true
+case "$cmd" in
+acquire)
+	parse_opts "$@"
+	((${#REST[@]} == 0)) || die "unexpected arguments: ${REST[*]}"
+	acquire
+	;;
+release)
+	parse_opts "$@"
+	((${#REST[@]} == 0)) || die "unexpected arguments: ${REST[*]}"
+	release
+	;;
+refresh)
+	parse_opts "$@"
+	((${#REST[@]} == 0)) || die "unexpected arguments: ${REST[*]}"
+	refresh
+	;;
+status)
+	parse_opts "$@"
+	((${#REST[@]} == 0)) || die "unexpected arguments: ${REST[*]}"
+	status
+	;;
+run)
+	parse_opts "$@"
+	((${#REST[@]} > 0)) || die "run needs a command after --"
+	acquire
+	trap cleanup_run EXIT INT TERM
+	"${REST[@]}"
+	;;
+"" | --help | -h | help)
+	usage
+	;;
+*)
+	die "unknown command: $cmd (try --help)"
+	;;
+esac

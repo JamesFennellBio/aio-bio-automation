@@ -18,6 +18,11 @@ response by the Stop hook in `.claude/settings.json` → `go/cmd/chatlog`).
 - The **Altar is a separate program** (`cmd/qslims-altar`), never part of the opnode.
 - Draw/show the interface before building; James steers live via hot reload.
 - Chat log covers only this project's sessions from 2026-12-18 22:23 UTC on.
+- **Concurrent sessions (up to 4):** take the repo-wide lease mutex before any
+  shared write/commit — `scripts/qslock acquire --wait 300 --ttl 1800 --task "…"`,
+  `scripts/qslock release` when done (or `scripts/qslock run --wait 300 -- CMD…`
+  for one-shot commands). Lock lives in `.git/qslocks` (never committed, shared
+  across worktrees); stale leases expire after TTL. Protocol: `docs/CONCURRENCY.md`.
 
 ## Layout
 ```
@@ -52,6 +57,7 @@ go/internal/mock       reactor sim + glue (rulesim, filesim, vaultsim, devkeys)
 go/internal/ui         TUI: app.go (keys/actions), views*.go, vault_ui.go, actions_real.go
 go/internal/tty        /dev/tty + TIOCSPGRP foreground (needed under air)
 docs/MOCKUPS.txt       generated screen drawings · docs/themes/ example theme
+docs/CONCURRENCY.md    multi-session mutex protocol · scripts/qslock lease-mutex CLI
 ```
 Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `rules.txt`,
 `eon/` (drop the Altar's manifest here), `DEV-ONLY-INSECURE-*` keys (mock only).
