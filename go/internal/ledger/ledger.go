@@ -121,17 +121,18 @@ type Receipt struct {
 }
 
 type Ledger struct {
-	mu         sync.Mutex
-	f          *os.File
-	m          *mmr.MMR
-	recipients []*hybrid.PublicKey
-	offsets    []int64 // file offset of record for seq i
-	openHashes []qhash.Sum
-	end        int64
-	recovered  string
-	salvage    bool // cut at the first corrupt record instead of refusing
-	Sync       bool // fsync every append (default true). logs are the point.
-	now        func() time.Time
+	mu           sync.Mutex
+	f            *os.File
+	m            *mmr.MMR
+	recipients   []*hybrid.PublicKey
+	offsets      []int64 // file offset of record for seq i
+	openHashes   []qhash.Sum
+	cipherHashes []qhash.Sum
+	end          int64
+	recovered    string
+	salvage      bool // cut at the first corrupt record instead of refusing
+	Sync         bool // fsync every append (default true). logs are the point.
+	now          func() time.Time
 }
 
 // Open opens (or creates) the ledger in dir. recipients = PK_SCI(s) + PK_EON;
@@ -228,8 +229,10 @@ func (l *Ledger) replay() error {
 		}
 		l.offsets = append(l.offsets, off)
 		l.openHashes = append(l.openHashes, oh)
+		ch := qhash.Fast(env)
+		l.cipherHashes = append(l.cipherHashes, ch)
 		l.m.Append(oh)
-		l.m.Append(qhash.Fast(env))
+		l.m.Append(ch)
 		off += 4 + n
 	}
 	l.end = off
@@ -311,6 +314,7 @@ func (l *Ledger) Append(e Entry) (Receipt, error) {
 	}
 	l.offsets = append(l.offsets, l.end)
 	l.openHashes = append(l.openHashes, oh)
+	l.cipherHashes = append(l.cipherHashes, ch)
 	l.end += int64(len(rec))
 	ol := l.m.Append(oh)
 	cl := l.m.Append(ch)
@@ -403,6 +407,25 @@ func (l *Ledger) Hashes(seq uint64) (open, cipher qhash.Sum, err error) {
 		return open, cipher, err
 	}
 	return l.openHashes[seq], qhash.Fast(env), nil
+}
+
+// LeafPairs returns up to max entries' (open, cipher) leaf hashes starting at
+// from. it is what an opnode submits to the server's canonical MMR.
+func (l *Ledger) LeafPairs(from uint64, max int) ([][2]qhash.Sum, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := uint64(len(l.offsets))
+	if from > n {
+		return nil, ErrNoSeq
+	}
+	if max <= 0 || from+uint64(max) > n {
+		max = int(n - from)
+	}
+	out := make([][2]qhash.Sum, max)
+	for i := 0; i < max; i++ {
+		out[i] = [2]qhash.Sum{l.openHashes[from+uint64(i)], l.cipherHashes[from+uint64(i)]}
+	}
+	return out, nil
 }
 
 // VerifyEntry proves both leaves of seq against the current root, using only

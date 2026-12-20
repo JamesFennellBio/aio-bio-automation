@@ -311,6 +311,7 @@ func cmdRun(args []string) error {
 	hb := fs.Duration("hb", time.Second, "heartbeat interval nodes are told to use")
 	timeout := fs.Duration("timeout", 10*time.Second, "silence before a node is marked FAULT")
 	chaff := fs.Uint("chaff", 30, "share of all datagrams that are chaff, percent (0–90)")
+	quorum := fs.Int("quorum", 0, "opnode co-signatures a canonical-MMR checkpoint needs (0 = all online nodes)")
 	reqPQ := fs.Bool("require-pq", false, "refuse nodes whose signatures lack ML-DSA-65")
 	insecure := fs.Bool("insecure-dev-eon", false, "no eon manifest: seal the server ledger to a dev key (bench only)")
 	if _, err := parse(fs, args); err != nil {
@@ -318,6 +319,9 @@ func cmdRun(args []string) error {
 	}
 	if *chaff > 90 {
 		return errors.New("-chaff must be 0–90")
+	}
+	if *quorum < 0 {
+		return errors.New("-quorum must be >= 0 (0 = all online nodes)")
 	}
 	led, ldesc, err := serverLedger(*dir, *insecure)
 	if err != nil {
@@ -344,7 +348,7 @@ func cmdRun(args []string) error {
 		logf("⛰#%-6d %-12s %s", r.Seq, kind, text)
 	}
 	s, err := open(*dir, server.Config{UDPPort: uint16(pc.LocalAddr().(*net.UDPAddr).Port),
-		Heartbeat: *hb, Timeout: *timeout, ChaffPct: uint8(*chaff), RequirePQ: *reqPQ, Event: event, Log: logf})
+		Heartbeat: *hb, Timeout: *timeout, ChaffPct: uint8(*chaff), Quorum: *quorum, RequirePQ: *reqPQ, Event: event, Log: logf})
 	if err != nil {
 		return err
 	}
@@ -365,6 +369,12 @@ func cmdRun(args []string) error {
 	fmt.Printf("║ udp     %s · %d-byte sealed datagrams · chaff %d%% · hb %s · FAULT after %s\n",
 		pc.LocalAddr(), transport.DatagramSize, *chaff, *hb, *timeout)
 	fmt.Printf("║ ledger  %d entries · %s\n", led.Len(), ldesc)
+	cp := s.Checkpoint()
+	qstr := fmt.Sprintf("%d", *quorum)
+	if *quorum == 0 {
+		qstr = "all online nodes"
+	}
+	fmt.Printf("║ canon   server-sequenced MMR · %d leaves · root %s · quorum %s\n", cp.Leaves, cp.Root[:16]+"…", qstr)
 	if *upstream != "" {
 		fmt.Printf("║ http    → %s\n", *upstream)
 	}
@@ -434,6 +444,10 @@ func cmdPing(args []string) error {
 		for _, n := range st {
 			fmt.Printf("  %-12s %-8s %s\n", n.Name, n.State, n.Why)
 		}
+	}
+	if cp, err := l.Checkpoint(); err == nil {
+		fmt.Printf("  canonical MMR %d leaves root %s co-signed %d/%d (agreed %v)\n",
+			cp.Leaves, cp.Root, len(cp.Cosigners), cp.Quorum, cp.Agreed)
 	}
 	return l.Close()
 }

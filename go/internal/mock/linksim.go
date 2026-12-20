@@ -19,26 +19,29 @@ import (
 
 // NetView: one consistent snapshot for the UI.
 type NetView struct {
-	Joined   bool   // a bundle is configured (whether or not it's up)
-	State    string // dialing · up · down
-	Err      string
-	B        transport.Bundle
-	TLS      string
-	PQSig    bool
-	Params   transport.Params
-	RTT      time.Duration
-	HaveRTT  bool
-	Sent     uint64 // heartbeats out
-	Chaff    uint64 // chaff out
-	Acks     uint64
-	ChaffIn  uint64
-	Bad      uint64
-	Nodes    []transport.NodeStatus
-	RootLen  uint64
-	RootAt   time.Time
-	Since    time.Time // when the current state began
-	Retry    time.Time // next dial attempt (while down)
-	Attempts int
+	Joined    bool   // a bundle is configured (whether or not it's up)
+	State     string // dialing · up · down
+	Err       string
+	B         transport.Bundle
+	TLS       string
+	PQSig     bool
+	Params    transport.Params
+	RTT       time.Duration
+	HaveRTT   bool
+	Sent      uint64 // heartbeats out
+	Chaff     uint64 // chaff out
+	Acks      uint64
+	ChaffIn   uint64
+	Bad       uint64
+	Nodes     []transport.NodeStatus
+	RootLen   uint64
+	RootAt    time.Time
+	CanonNext uint64 // local entries sequenced into the canonical MMR
+	Ckpt      transport.Checkpoint
+	HaveCkpt  bool
+	Since     time.Time // when the current state began
+	Retry     time.Time // next dial attempt (while down)
+	Attempts  int
 }
 
 type netState struct {
@@ -195,7 +198,7 @@ func (n *netState) session(ctx context.Context, l *link.Link, s *Sim) error {
 	go func() { runErr <- l.Run(rctx) }()
 	poll := time.NewTicker(2 * time.Second)
 	defer poll.Stop()
-	var lastRoot uint64
+	var lastRoot, canonNext uint64
 	for i := 0; ; i++ {
 		select {
 		case <-ctx.Done():
@@ -210,7 +213,8 @@ func (n *netState) session(ctx context.Context, l *link.Link, s *Sim) error {
 			l.Drop()
 			return fmt.Errorf("no heartbeat ack for %s", sl.Truncate(time.Second))
 		}
-		if ln := s.L.Len(); ln != lastRoot || i%15 == 0 { // on change, and every 30 s
+		ln := s.L.Len()
+		if ln != lastRoot || i%15 == 0 { // on change, and every 30 s
 			if err := l.ReportRoot(ln, s.L.Root()); err != nil {
 				l.Drop()
 				return err
@@ -223,6 +227,54 @@ func (n *netState) session(ctx context.Context, l *link.Link, s *Sim) error {
 			l.Drop()
 			return err
 		}
+		for _, row := range st {
+			if row.Name == l.B.Node {
+				canonNext = row.CanonNext
+			}
+		}
 		n.set(func(v *NetView) { v.Nodes = st })
+		// submit local ledger leaf pairs the server has not sequenced yet
+		for canonNext < ln {
+			want := min(uint64(transport.MaxLeafBatch), ln-canonNext)
+			pairs, err := s.L.LeafPairs(canonNext, int(want))
+			if err != nil {
+				l.Drop()
+				return err
+			}
+			es := make([]transport.LeafEntry, len(pairs))
+			for j, p := range pairs {
+				es[j] = transport.LeafEntry{Seq: canonNext + uint64(j), Open: p[0], Cipher: p[1]}
+			}
+			if err := l.SubmitLeaves(es); err != nil {
+				l.Drop()
+				return err
+			}
+			canonNext += uint64(len(es))
+			next := canonNext
+			n.set(func(v *NetView) { v.CanonNext = next })
+		}
+		// verify + co-sign the server's canonical checkpoint
+		cp, err := l.Checkpoint()
+		if err != nil {
+			l.Drop()
+			return err
+		}
+		if cp.Leaves > 0 && !hasName(cp.Cosigners, l.B.Node) {
+			cp, err = l.CoSign(cp)
+			if err != nil {
+				l.Drop()
+				return err
+			}
+		}
+		n.set(func(v *NetView) { v.Ckpt, v.HaveCkpt = cp, true })
 	}
+}
+
+func hasName(names []string, who string) bool {
+	for _, n := range names {
+		if n == who {
+			return true
+		}
+	}
+	return false
 }

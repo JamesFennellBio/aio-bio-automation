@@ -69,9 +69,9 @@ func TestLinkWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer m.Sim.StopLink()
-	for end := time.Now().Add(8 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(12 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		v := m.Sim.Net()
-		if v.State == "up" && len(v.Nodes) == 1 && v.Nodes[0].State == "online" && v.HaveRTT && v.RootLen > 0 {
+		if v.State == "up" && len(v.Nodes) == 1 && v.Nodes[0].State == "online" && v.HaveRTT && v.RootLen > 0 && v.HaveCkpt && v.Ckpt.Agreed {
 			break
 		}
 		if time.Now().After(end) {
@@ -82,7 +82,7 @@ func TestLinkWire(t *testing.T) {
 	for _, md := range []Mode{Boomer, Normal, Vim} {
 		m.Mode = md
 		out := ansi.Strip(m.View())
-		for _, want := range []string{"● UP", "X25519MLKEM768", "ML-DSA-65 ✓", "opnode-1", "● online", "PQ ✓", "≋ chaff 30%"} {
+		for _, want := range []string{"● UP", "X25519MLKEM768", "ML-DSA-65 ✓", "opnode-1", "● online", "PQ ✓", "≋ chaff 30%", "server-sequenced MMR", "co-signed 1/1 ✓"} {
 			if !strings.Contains(out, want) {
 				t.Fatalf("%s: LINK view missing %q:\n%s", md, want, out)
 			}

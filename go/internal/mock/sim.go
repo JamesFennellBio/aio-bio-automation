@@ -98,6 +98,7 @@ type Event struct {
 var kinds = map[string]string{
 	"⌨": "ui.local", "⚠": "rule.fire", "⚿": "session.open", "⚙": "rule.push",
 	"ᚱ": "eon.rune", "✶": "eon.seal", "✎": "file.op", "✖": "fault", "§": "rule.edit", "⌂": "vault", "☍": "link",
+	"△": "mmr.agreed",
 }
 
 func iconFor(kind string) string {

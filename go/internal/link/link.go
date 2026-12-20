@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -213,20 +214,24 @@ func (l *Link) request(t transport.MsgType, body []byte) ([]byte, error) {
 	defer l.cmu.Unlock()
 	l.conn.SetDeadline(time.Now().Add(10 * time.Second))
 	defer l.conn.SetDeadline(time.Time{})
-	if err := transport.WriteFrame(l.conn, t, body); err != nil {
+	if err := transport.WritePacket(l.conn, transport.Packet{Sender: transport.SenderNode, Type: t, Body: body,
+		Epoch: transport.WireEpoch, Eon: transport.WireEon}); err != nil {
 		return nil, err
 	}
-	rt, b, err := transport.ReadFrame(l.conn)
+	p, err := transport.ReadPacket(l.conn)
 	if err != nil {
 		return nil, err
 	}
-	if rt == transport.MError {
-		return nil, fmt.Errorf("link: server: %s", b)
+	if p.Sender != transport.SenderServer {
+		return nil, transport.ErrSender
 	}
-	if rt != transport.MStatus {
+	if p.Type == transport.MError {
+		return nil, fmt.Errorf("link: server: %s", p.Body)
+	}
+	if p.Type != transport.MStatus {
 		return nil, transport.ErrFrame
 	}
-	return b, nil
+	return p.Body, nil
 }
 
 // ReportRoot signs and sends this node's ledger (length, root).
@@ -253,11 +258,78 @@ func (l *Link) Status() ([]transport.NodeStatus, error) {
 	return st, json.Unmarshal(b, &st)
 }
 
+// SubmitLeaves signs and sends a batch of local ledger leaf hashes to the
+// server so it can sequence them into the shared canonical MMR.
+func (l *Link) SubmitLeaves(es []transport.LeafEntry) error {
+	if len(es) == 0 {
+		return nil
+	}
+	if len(es) > transport.MaxLeafBatch {
+		return fmt.Errorf("link: leaf batch too large (%d > %d)", len(es), transport.MaxLeafBatch)
+	}
+	msg := transport.EncodeLeafEntries(es)
+	sg, err := l.me.Sign(transport.PurposeLeaves, msg)
+	if err != nil {
+		return err
+	}
+	var e transport.Enc
+	e.Bytes(msg)
+	e.Bytes(sg)
+	_, err = l.request(transport.MLeafSubmit, e.B)
+	return err
+}
+
+// Checkpoint fetches the server's current canonical-MMR checkpoint.
+func (l *Link) Checkpoint() (transport.Checkpoint, error) {
+	var cp transport.Checkpoint
+	b, err := l.request(transport.MCkptReq, nil)
+	if err != nil {
+		return cp, err
+	}
+	return cp, json.Unmarshal(b, &cp)
+}
+
+// CoSign verifies the server's checkpoint signature against the pinned server
+// identity, signs (leaves, root) with this node's key, and submits it.
+func (l *Link) CoSign(cp transport.Checkpoint) (transport.Checkpoint, error) {
+	root, err := hex.DecodeString(cp.Root)
+	if err != nil || len(root) != 32 {
+		return cp, transport.ErrFrame
+	}
+	ssig, err := hex.DecodeString(cp.ServerSig)
+	if err != nil || len(ssig) == 0 {
+		return cp, errors.New("link: checkpoint has no server signature")
+	}
+	sk, err := l.B.Key()
+	if err != nil {
+		return cp, err
+	}
+	msg := transport.CheckpointMsg(cp.Leaves, root)
+	if err := sig.Verify(sk, transport.PurposeCkptServer, msg, ssig, l.B.RequirePQ); err != nil {
+		return cp, fmt.Errorf("link: server checkpoint signature: %w", err)
+	}
+	sg, err := l.me.Sign(transport.PurposeCkptNode, msg)
+	if err != nil {
+		return cp, err
+	}
+	var e transport.Enc
+	e.U64(cp.Leaves)
+	e.Bytes(root)
+	e.Bytes(sg)
+	var out transport.Checkpoint
+	b, err := l.request(transport.MCoSign, e.B)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
 // Close says goodbye (so the server logs "left", not a fault) and hangs up.
 func (l *Link) Close() error {
 	l.cmu.Lock()
 	l.conn.SetDeadline(time.Now().Add(2 * time.Second))
-	transport.WriteFrame(l.conn, transport.MBye, nil)
+	transport.WritePacket(l.conn, transport.Packet{Sender: transport.SenderNode, Type: transport.MBye,
+		Epoch: transport.WireEpoch, Eon: transport.WireEon})
 	l.cmu.Unlock()
 	l.udp.Close()
 	return l.conn.Close()

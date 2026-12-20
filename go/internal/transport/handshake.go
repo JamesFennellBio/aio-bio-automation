@@ -73,18 +73,25 @@ func (s *Session) setKeys(k [32]byte) {
 	s.s2c = qhash.KDF32(ctxS2C, k[:])
 }
 
-func expect(rw io.Reader, want MsgType) ([]byte, error) {
-	t, b, err := ReadFrame(rw)
+func sendFrame(rw io.Writer, from SenderType, t MsgType, body []byte) error {
+	return WritePacket(rw, Packet{Sender: from, Type: t, Body: body, Epoch: WireEpoch, Eon: WireEon})
+}
+
+func expect(rw io.Reader, from SenderType, want MsgType) ([]byte, error) {
+	p, err := ReadPacket(rw)
 	if err != nil {
 		return nil, err
 	}
-	if t == MError {
-		return nil, fmt.Errorf("transport: peer refused: %s", b)
+	if p.Sender != from {
+		return nil, fmt.Errorf("%w: got %d, want %d", ErrSender, p.Sender, from)
 	}
-	if t != want {
-		return nil, fmt.Errorf("%w: got message %d, want %d", ErrFrame, t, want)
+	if p.Type == MError {
+		return nil, fmt.Errorf("transport: peer refused: %s", p.Body)
 	}
-	return b, nil
+	if p.Type != want {
+		return nil, fmt.Errorf("%w: got message %d, want %d", ErrFrame, p.Type, want)
+	}
+	return p.Body, nil
 }
 
 func hasPQ(s []byte) bool { return len(s) > 0 && s[0]&flagPQSig != 0 }
@@ -103,10 +110,10 @@ func Client(rw io.ReadWriter, exporter []byte, me *sig.Signer, name string,
 	e.Bytes(me.Public().Bytes())
 	e.Bytes(nc)
 	ch := e.B
-	if err := WriteFrame(rw, MClientHello, ch); err != nil {
+	if err := sendFrame(rw, SenderNode, MClientHello, ch); err != nil {
 		return nil, err
 	}
-	sh, err := expect(rw, MServerHello)
+	sh, err := expect(rw, SenderServer, MServerHello)
 	if err != nil {
 		return nil, err
 	}
@@ -140,10 +147,10 @@ func Client(rw io.ReadWriter, exporter []byte, me *sig.Signer, name string,
 	e = Enc{}
 	e.Bytes(ct)
 	e.Bytes(cSig)
-	if err := WriteFrame(rw, MClientAuth, e.B); err != nil {
+	if err := sendFrame(rw, SenderNode, MClientAuth, e.B); err != nil {
 		return nil, err
 	}
-	w, err := expect(rw, MWelcome)
+	w, err := expect(rw, SenderServer, MWelcome)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +179,7 @@ type Lookup func(name string) (sig.PublicKey, error)
 // (authenticated by the key-confirmation MAC).
 func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
 	requirePQ bool, params []byte) (*Session, error) {
-	ch, err := expect(rw, MClientHello)
+	ch, err := expect(rw, SenderNode, MClientHello)
 	if err != nil {
 		return nil, err
 	}
@@ -182,12 +189,12 @@ func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
 		return nil, ErrFrame
 	}
 	if ver != Version {
-		WriteFrame(rw, MError, []byte("unsupported version"))
+		sendFrame(rw, SenderServer, MError, []byte("unsupported version"))
 		return nil, fmt.Errorf("transport: client version %d", ver)
 	}
 	enrolled, err := lookup(name)
 	if err != nil || !bytes.Equal(cPubB, enrolled.Bytes()) {
-		WriteFrame(rw, MError, []byte("not enrolled"))
+		sendFrame(rw, SenderServer, MError, []byte("not enrolled"))
 		return nil, fmt.Errorf("%w: %q", ErrNotEnrolled, name)
 	}
 	eph, err := hybrid.Generate() // per-connection: forward secrecy for the app layer
@@ -206,10 +213,10 @@ func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
 		return nil, err
 	}
 	e.Bytes(sSig)
-	if err := WriteFrame(rw, MServerHello, e.B); err != nil {
+	if err := sendFrame(rw, SenderServer, MServerHello, e.B); err != nil {
 		return nil, err
 	}
-	ca, err := expect(rw, MClientAuth)
+	ca, err := expect(rw, SenderNode, MClientAuth)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +227,7 @@ func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
 	}
 	th2 := qhash.KDF32(ctxTH2, th1[:], ct)
 	if err := sig.Verify(enrolled, purposeC, th2[:], cSig, requirePQ); err != nil {
-		WriteFrame(rw, MError, []byte("bad signature"))
+		sendFrame(rw, SenderServer, MError, []byte("bad signature"))
 		return nil, fmt.Errorf("transport: %q transcript signature: %w", name, err)
 	}
 	ss, err := eph.Decapsulate(ct)
@@ -237,7 +244,7 @@ func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
 	e.Bytes(s.ID[:])
 	e.Bytes(mac[:])
 	e.Bytes(params)
-	if err := WriteFrame(rw, MWelcome, e.B); err != nil {
+	if err := sendFrame(rw, SenderServer, MWelcome, e.B); err != nil {
 		return nil, err
 	}
 	s.setKeys(k)

@@ -33,6 +33,8 @@ go/internal/mmr        BLAKE3 MMR, post-order, proofs
 go/internal/ledger     append-only sealed records, 2 leaves/entry (open + cipher hash), flock,
                        torn-tail auto-cut, mid-file corruption refused (explicit -salvage)
 go/internal/eon        Forge/Recover/manifest (eon-N.public.json: PK_EON + rune SHA-256s)
+go/internal/canon      server-sequenced canonical MMR: leaf-pair sequencing, equivocation/gap refusal,
+                       persistence (canon/leaves.jsonl), proofs; checkpoints co-signed by opnodes
 go/internal/rules      DSL → 13-byte fixed-point bytecode "QRUL" table → VM (fail closed)
 go/internal/vault      LUKS-style: MK + 32 keyslots, per-object STREAM XChaCha20-Poly1305
 go/internal/files      Store interface: Plain dir | Vaulted (RAM-fs checkout for $EDITOR)
@@ -74,6 +76,40 @@ Data dir (`-data DIR`; under `make dev` it's `go/tmp`): `ledger/`, `vault/`, `ru
   a ledger entry; clamped no-op changes don't count as fires.
 - The sim's DO wave swings ±7: tests pin readings instead of assuming R7 fires.
 - Argon2id 1 GiB slot ≈ 1.1 s here; scrypt lite ≈ 0.33 s. KDFs run off the UI thread.
+
+## Status (2026-12-20, day 3) — server-sequenced MMR + wire packet (working tree; commit pending)
+Done:
+- **Canonical shared MMR** (`internal/canon`, `DIR/canon/leaves.jsonl`): the server sequences
+  every opnode's ledger leaf pairs (open hash + cipher hash) in arrival order into ONE
+  BLAKE3 MMR. `Submit` is idempotent across reconnects, refuses sequence gaps, and treats
+  a different hash for an already-sequenced (node, seq) as **equivocation** → `node.fault`
+  + connection dropped. `canon/cosigns.jsonl` persists checkpoint co-signatures.
+- **Wire** (`transport`): new control frames `MLeafSubmit` (signed leaf-pair batch),
+  `MCkptReq` (fetch server-signed checkpoint), `MCoSign` (node co-signs leaves‖root).
+  Checkpoint quorum: `server.Config.Quorum` / `-quorum N`; 0 = all currently online nodes
+  (min 1). `server.Checkpoint()`/`link.Checkpoint()`/`link.CoSign()`/`link.SubmitLeaves()`.
+  Node co-signs only after verifying the server's signature against the pinned identity.
+  Server ledger gets `mmr.agreed` when quorum is reached; status rows gain `canon_next`
+  and `ckpt_signed`. `qslims-server run` banner shows canon root/quorum; `ping` prints it.
+- **Wire packet layout** (`transport/wire.go`): every control frame is now
+  `sendertype u8 ‖ msgtype u8 ‖ msglen u32 ‖ msg[msglen] ‖ checksum[32] ‖ epoch# u64 ‖ eon# u32`
+  (big-endian). Checksum = BLAKE3-256 over domain-separated all fields. `Packet` carries
+  Sender/Type/Body/Epoch/Eon; `WritePacket`/`ReadPacket`; `ReadPacket` rejects tamper,
+  truncation and sender > SenderAltar. Handshake/link/server enforce sender type
+  (node vs server). Defaults `WireEpoch=1`, `WireEon=0` (eon field ready to be wired
+  from the manifest later); UDP datagrams remain the ChaCha20-Poly1305 sealed envelope.
+- **LINK tab**: shows `mmr  server-sequenced MMR N leaves · root … · co-signed x/y ✓`
+  and `· co-signed ✓` per node row; mock linksim submits local ledger leaf pairs and
+  auto co-signs checkpoints. Bottom text no longer says "(next)".
+- **Tests**: `internal/canon/canon_test.go` (sequence/order, persistence, proofs,
+  idempotence, equivocation, gap, torn tail); `transport.TestWirePacket` (layout/tamper/
+  truncation); `server.TestCanonCoSign` (2-node e2e: sequencing, server sig, 1/2→2/2
+  quorum, mmr.agreed event, new checkpoint invalidates old cosigns, equivocation fault);
+  `ui.TestLinkWire` waits for checkpoint agreement and checks new LINK strings.
+  `go vet ./...`, `go test ./...`, `go test -tags lite ./...`, race on
+  canon/transport/ledger/server all green. No `unsafe` blocks.
+Next: **20 GB PK_EON-wrapped log rings per scientist** (spec: blind cipher logs, k/n
+recovery from runes), then the later list below.
 
 ## Status (2026-12-19, end of day 2) — phase 3 b787d1e + LINK view fe4114d, signed & pushed
 LINK tab (9th, before SETTINGS; Boomer grid now 2×5): real link via mock/linksim.go

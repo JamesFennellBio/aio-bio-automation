@@ -93,20 +93,22 @@ func LoadBundle(path string) (Bundle, error) {
 
 // NodeStatus: one row of the server's view, sent in MStatus (JSON).
 type NodeStatus struct {
-	Name      string    `json:"name"`
-	State     string    `json:"state"` // online · FAULT · offline · never
-	Why       string    `json:"why,omitempty"`
-	Addr      string    `json:"addr,omitempty"`
-	TLS       string    `json:"tls,omitempty"`
-	PQSig     bool      `json:"pq_sig"`
-	LastBeat  time.Time `json:"last_beat"`
-	RTT       int64     `json:"rtt_us"`
-	Real      uint64    `json:"real"`
-	Chaff     uint64    `json:"chaff"`
-	Bad       uint64    `json:"bad"`
-	RootLen   uint64    `json:"root_len"`
-	Root      string    `json:"root,omitempty"`
-	RootAgree bool      `json:"root_agree"`
+	Name       string    `json:"name"`
+	State      string    `json:"state"` // online · FAULT · offline · never
+	Why        string    `json:"why,omitempty"`
+	Addr       string    `json:"addr,omitempty"`
+	TLS        string    `json:"tls,omitempty"`
+	PQSig      bool      `json:"pq_sig"`
+	LastBeat   time.Time `json:"last_beat"`
+	RTT        int64     `json:"rtt_us"`
+	Real       uint64    `json:"real"`
+	Chaff      uint64    `json:"chaff"`
+	Bad        uint64    `json:"bad"`
+	RootLen    uint64    `json:"root_len"`
+	Root       string    `json:"root,omitempty"`
+	RootAgree  bool      `json:"root_agree"`
+	CanonNext  uint64    `json:"canon_next,omitempty"`  // next local seq the canonical MMR expects
+	CkptSigned bool      `json:"ckpt_signed,omitempty"` // this node co-signed the current checkpoint
 }
 
 // root reports: the node signs (len, root) of its ledger with its identity key.
@@ -117,4 +119,74 @@ func RootMsg(n uint64, root []byte) []byte {
 	e.U64(n)
 	e.Bytes(root)
 	return e.B
+}
+
+// Canonical MMR checkpoint + co-signing.
+const (
+	PurposeCkptServer = "qslims v1 mmr server checkpoint"
+	PurposeCkptNode   = "qslims v1 mmr opnode cosign"
+	PurposeLeaves     = "qslims v1 mmr leaf submit"
+	MaxLeafBatch      = 512
+)
+
+// Checkpoint: the server's current canonical MMR state, signed by the server
+// and co-signed by opnodes until quorum.
+type Checkpoint struct {
+	Leaves    uint64    `json:"leaves"`
+	Root      string    `json:"root"`       // hex
+	ServerSig string    `json:"server_sig"` // hex
+	Quorum    int       `json:"quorum"`
+	Cosigners []string  `json:"cosigners,omitempty"`
+	Agreed    bool      `json:"agreed"`
+	At        time.Time `json:"at"`
+}
+
+func CheckpointMsg(leaves uint64, root []byte) []byte {
+	var e Enc
+	e.U64(leaves)
+	e.Bytes(root)
+	return e.B
+}
+
+// LeafEntry: one local ledger entry's two leaf data-hashes.
+type LeafEntry struct {
+	Seq    uint64
+	Open   [32]byte
+	Cipher [32]byte
+}
+
+// EncodeLeafEntries: canonical signed payload for a leaf submission batch.
+func EncodeLeafEntries(es []LeafEntry) []byte {
+	var e Enc
+	e.U16(uint16(len(es)))
+	for _, x := range es {
+		e.U64(x.Seq)
+		e.Bytes(x.Open[:])
+		e.Bytes(x.Cipher[:])
+	}
+	return e.B
+}
+
+func DecodeLeafEntries(b []byte) ([]LeafEntry, error) {
+	d := Dec{B: b}
+	n := int(d.U16())
+	if d.Err != nil || n == 0 || n > MaxLeafBatch {
+		return nil, ErrFrame
+	}
+	out := make([]LeafEntry, 0, n)
+	for i := 0; i < n; i++ {
+		var x LeafEntry
+		x.Seq = d.U64()
+		o, c := d.Bytes(), d.Bytes()
+		if len(o) != 32 || len(c) != 32 {
+			return nil, ErrFrame
+		}
+		copy(x.Open[:], o)
+		copy(x.Cipher[:], c)
+		out = append(out, x)
+	}
+	if err := d.Done(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

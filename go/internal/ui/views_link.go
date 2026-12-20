@@ -106,6 +106,7 @@ func (m *Model) viewLink(w, h int) Lines {
 				kv("out", s.Base.Render(fmt.Sprintf("%d heartbeats + %d chaff", v.Sent, v.Chaff))+s.Dim.Render(" = ")+s.Gold.Render(pct(v.Chaff, v.Sent+v.Chaff))+s.Dim.Render(fmt.Sprintf(" chaff (server asks %d%%)", p.ChaffPct))),
 				kv("in", s.Base.Render(fmt.Sprintf("%d acks + %d chaff", v.Acks, v.ChaffIn))+s.Dim.Render(" = ")+s.Gold.Render(pct(v.ChaffIn, v.Acks+v.ChaffIn))+s.Dim.Render(" chaff · ")+badCount(m, v.Bad)),
 				kv("root", s.Base.Render(fmt.Sprintf("local ledger %d entries, signed + reported %s", v.RootLen, ago(v.RootAt)))),
+				kv("mmr", m.linkMMR(v)),
 				"")
 		}
 		body = append(body, s.Bold.Render("   NODES")+s.Dim.Render("  (the server's view)"))
@@ -130,6 +131,9 @@ func (m *Model) viewLink(w, h int) Lines {
 				if n.Bad > 0 {
 					extra += fmt.Sprintf(" · %d BAD", n.Bad)
 				}
+				if n.CkptSigned {
+					extra += " · co-signed ✓"
+				}
 			}
 			root := ""
 			if n.Root != "" {
@@ -138,8 +142,8 @@ func (m *Model) viewLink(w, h int) Lines {
 			body = append(body, s.Base.Render("   ")+me+s.Bold.Render(fmt.Sprintf("%-14s", n.Name))+st+s.Dim.Render(s.fit("  "+extra+root, max(10, in-32))))
 		}
 		body = append(body, "",
-			s.Dim.Render("   roots are each node's LOCAL ledger: they differ by design until the server sequences one"),
-			s.Dim.Render("   shared MMR that every opnode co-signs (next)."))
+			s.Dim.Render("   the server sequences every opnode's open + cipher leaf hashes into one shared MMR;"),
+			s.Dim.Render("   each opnode verifies the server's checkpoint signature and co-signs it (✓ = quorum)."))
 	}
 	box := s.Box(Thick, s.Gold.Render(" ☍ LINK ")+m.linkState(v)+s.Base.Render(" "), s.Dim.Render("real · internal/link"), body, bw, min(h, len(body)+2))
 	var out Lines
@@ -147,6 +151,23 @@ func (m *Model) viewLink(w, h int) Lines {
 		out = append(out, s.center(l, w))
 	}
 	return out
+}
+
+// linkMMR: the server-sequenced shared MMR checkpoint + co-sign state.
+func (m *Model) linkMMR(v mock.NetView) string {
+	s := m.S
+	if !v.HaveCkpt {
+		return s.Dim.Render("— waiting for checkpoint —")
+	}
+	cp := v.Ckpt
+	if cp.Leaves == 0 {
+		return s.Dim.Render("canonical MMR empty · waiting for ledger leaves")
+	}
+	st := s.Warn.Render(fmt.Sprintf("co-signed %d/%d", len(cp.Cosigners), cp.Quorum))
+	if cp.Agreed {
+		st = s.Ok.Render(fmt.Sprintf("co-signed %d/%d ✓", len(cp.Cosigners), cp.Quorum))
+	}
+	return s.Base.Render(fmt.Sprintf("server-sequenced MMR %d leaves · root %s · ", cp.Leaves, short(cp.Root))) + st
 }
 
 func badCount(m *Model, n uint64) string {

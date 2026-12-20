@@ -23,9 +23,12 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"qslims/internal/canon"
+	"qslims/internal/crypto/qhash"
 	"qslims/internal/crypto/sig"
 	"qslims/internal/pki"
 	"qslims/internal/transport"
@@ -37,6 +40,7 @@ type Config struct {
 	Heartbeat time.Duration
 	Timeout   time.Duration
 	ChaffPct  uint8
+	Quorum    int                     // opnode co-signatures needed for a checkpoint; 0 = all online nodes
 	RequirePQ bool                    // refuse transcript signatures without ML-DSA
 	Event     func(kind, text string) // → ledger (cmd wires it)
 	Log       func(format string, args ...any)
@@ -59,16 +63,33 @@ type sess struct {
 	fault bool
 }
 
+type ckptKey struct {
+	leaves uint64
+	root   qhash.Sum
+}
+
+type ckptState struct {
+	leaves  uint64
+	root    qhash.Sum
+	sig     []byte
+	at      time.Time
+	cosigns map[string][]byte // node name → signature
+}
+
 type Server struct {
-	c      Config
-	signer *sig.Signer
-	pq     bool
-	mu     sync.Mutex
-	nodes  map[string]*node
-	byID   map[[8]byte]*sess
-	pc     net.PacketConn
-	stop   chan struct{}
-	once   sync.Once
+	c       Config
+	signer  *sig.Signer
+	pq      bool
+	mu      sync.Mutex
+	nodes   map[string]*node
+	byID    map[[8]byte]*sess
+	canon   *canon.Store
+	ckpt    *ckptState
+	cosigns map[ckptKey]map[string][]byte
+	agreed  map[ckptKey]bool
+	pc      net.PacketConn
+	stop    chan struct{}
+	once    sync.Once
 }
 
 type enrolled struct {
@@ -152,11 +173,80 @@ func Open(c Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{c: c, signer: signer, pq: pq, nodes: map[string]*node{}, byID: map[[8]byte]*sess{}, stop: make(chan struct{})}
+	cs, err := canon.Open(filepath.Join(c.Dir, "canon"))
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{c: c, signer: signer, pq: pq, nodes: map[string]*node{}, byID: map[[8]byte]*sess{},
+		canon: cs, cosigns: map[ckptKey]map[string][]byte{}, agreed: map[ckptKey]bool{}, stop: make(chan struct{})}
 	if err := s.loadNodes(); err != nil {
+		cs.Close()
+		return nil, err
+	}
+	if err := s.loadCosigns(); err != nil {
+		cs.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+type cosignRec struct {
+	Leaves uint64 `json:"leaves"`
+	Root   string `json:"root"`
+	Node   string `json:"node"`
+	Sig    string `json:"sig"`
+}
+
+const cosignFile = "cosigns.jsonl"
+
+func (s *Server) loadCosigns() error {
+	b, err := os.ReadFile(filepath.Join(s.c.Dir, "canon", cosignFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	lines := strings.Split(string(b), "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var r cosignRec
+		if err := json.Unmarshal([]byte(line), &r); err != nil {
+			if i == len(lines)-1 { // torn final line from a crash: drop it
+				break
+			}
+			return fmt.Errorf("server: cosigns.jsonl:%d: %w", i+1, err)
+		}
+		root, err1 := hex.DecodeString(r.Root)
+		sg, err2 := hex.DecodeString(r.Sig)
+		if err1 != nil || err2 != nil || len(root) != 32 || r.Node == "" {
+			return fmt.Errorf("server: cosigns.jsonl:%d: corrupt", i+1)
+		}
+		var rk qhash.Sum
+		copy(rk[:], root)
+		k := ckptKey{r.Leaves, rk}
+		if s.cosigns[k] == nil {
+			s.cosigns[k] = map[string][]byte{}
+		}
+		s.cosigns[k][r.Node] = sg
+	}
+	return nil
+}
+
+func (s *Server) appendCosign(leaves uint64, root qhash.Sum, name string, sg []byte) error {
+	f, err := os.OpenFile(filepath.Join(s.c.Dir, "canon", cosignFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	j, _ := json.Marshal(cosignRec{Leaves: leaves, Root: hex.EncodeToString(root[:]), Node: name, Sig: hex.EncodeToString(sg)})
+	if _, err := f.Write(append(j, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	err = f.Sync()
+	return errors.Join(err, f.Close())
 }
 
 func (s *Server) loadNodes() error {
@@ -374,43 +464,112 @@ func (s *Server) HandleNode(c *tls.Conn, info transport.TLSInfo) {
 	}
 }
 
+func srvFrame(c *tls.Conn, t transport.MsgType, body []byte) error {
+	return transport.WritePacket(c, transport.Packet{Sender: transport.SenderServer, Type: t, Body: body,
+		Epoch: transport.WireEpoch, Eon: transport.WireEon})
+}
+
 // loop serves requests on the control channel. true = clean goodbye.
 func (s *Server) loop(c *tls.Conn, n *node) bool {
 	for {
 		c.SetDeadline(time.Now().Add(s.c.Timeout + 30*time.Second))
-		t, b, err := transport.ReadFrame(c)
+		p, err := transport.ReadPacket(c)
 		if err != nil {
 			return false
 		}
+		if p.Sender != transport.SenderNode {
+			srvFrame(c, transport.MError, []byte("unexpected sender type"))
+			return false
+		}
+		t, b := p.Type, p.Body
 		c.SetDeadline(time.Now().Add(15 * time.Second))
 		switch t {
 		case transport.MBye:
 			return true
 		case transport.MStatusReq:
 			j, _ := json.Marshal(s.Status())
-			if transport.WriteFrame(c, transport.MStatus, j) != nil {
+			if srvFrame(c, transport.MStatus, j) != nil {
 				return false
 			}
 		case transport.MRootReport:
 			d := transport.Dec{B: b}
 			ln, root, sg := d.U64(), d.Bytes(), d.Bytes()
 			if d.Done() != nil || len(root) != 32 {
-				transport.WriteFrame(c, transport.MError, []byte("bad root report"))
+				srvFrame(c, transport.MError, []byte("bad root report"))
 				return false
 			}
 			if err := sig.Verify(n.key, transport.PurposeRoot, transport.RootMsg(ln, root), sg, s.c.RequirePQ); err != nil {
-				transport.WriteFrame(c, transport.MError, []byte("root signature invalid"))
+				srvFrame(c, transport.MError, []byte("root signature invalid"))
 				s.c.Event("node.fault", n.name+": forged root report")
 				return false
 			}
 			s.mu.Lock()
 			n.st.RootLen, n.st.Root = ln, hex.EncodeToString(root)
 			s.mu.Unlock()
-			if transport.WriteFrame(c, transport.MStatus, nil) != nil {
+			if srvFrame(c, transport.MStatus, nil) != nil {
+				return false
+			}
+		case transport.MLeafSubmit:
+			d := transport.Dec{B: b}
+			msg, sg := d.Bytes(), d.Bytes()
+			if d.Done() != nil {
+				srvFrame(c, transport.MError, []byte("bad leaf submission"))
+				return false
+			}
+			if err := sig.Verify(n.key, transport.PurposeLeaves, msg, sg, s.c.RequirePQ); err != nil {
+				srvFrame(c, transport.MError, []byte("leaf submission signature invalid"))
+				s.c.Event("node.fault", n.name+": forged leaf submission")
+				return false
+			}
+			es, err := transport.DecodeLeafEntries(msg)
+			if err != nil {
+				srvFrame(c, transport.MError, []byte("bad leaf batch"))
+				return false
+			}
+			ce := make([]canon.Entry, len(es))
+			for i, x := range es {
+				ce[i] = canon.Entry{Seq: x.Seq, Open: x.Open, Cipher: x.Cipher}
+			}
+			next, err := s.canon.Submit(n.name, ce)
+			if err != nil {
+				if errors.Is(err, canon.ErrEquivocation) {
+					s.c.Event("node.fault", n.name+": equivocation — "+err.Error())
+				}
+				srvFrame(c, transport.MError, []byte(err.Error()))
+				return false
+			}
+			s.mu.Lock()
+			n.st.CanonNext = next
+			s.mu.Unlock()
+			if srvFrame(c, transport.MStatus, nil) != nil {
+				return false
+			}
+		case transport.MCkptReq:
+			j, _ := json.Marshal(s.Checkpoint())
+			if srvFrame(c, transport.MStatus, j) != nil {
+				return false
+			}
+		case transport.MCoSign:
+			d := transport.Dec{B: b}
+			ln, root, sg := d.U64(), d.Bytes(), d.Bytes()
+			if d.Done() != nil || len(root) != 32 {
+				srvFrame(c, transport.MError, []byte("bad cosign"))
+				return false
+			}
+			cp, err := s.addCosign(n, ln, root, sg)
+			if err != nil {
+				if errors.Is(err, sig.ErrInvalid) || errors.Is(err, sig.ErrFormat) || errors.Is(err, sig.ErrNeedPQ) {
+					s.c.Event("node.fault", n.name+": forged checkpoint cosign")
+				}
+				srvFrame(c, transport.MError, []byte(err.Error()))
+				return false
+			}
+			j, _ := json.Marshal(cp)
+			if srvFrame(c, transport.MStatus, j) != nil {
 				return false
 			}
 		default:
-			transport.WriteFrame(c, transport.MError, []byte("unexpected message"))
+			srvFrame(c, transport.MError, []byte("unexpected message"))
 			return false
 		}
 	}
@@ -535,11 +694,113 @@ func (s *Server) Monitor() {
 	}
 }
 
+// currentCheckpointLocked builds (or returns the cached) server-signed
+// checkpoint for the current canonical MMR. s.mu must be held.
+func (s *Server) currentCheckpointLocked() *ckptState {
+	leaves, root := s.canon.Leaves(), s.canon.Root()
+	if s.ckpt != nil && s.ckpt.leaves == leaves && s.ckpt.root == root {
+		return s.ckpt
+	}
+	msg := transport.CheckpointMsg(leaves, root[:])
+	sg, err := s.signer.Sign(transport.PurposeCkptServer, msg)
+	if err != nil {
+		s.c.Log("server: signing checkpoint: %v", err)
+		return nil
+	}
+	cs := &ckptState{leaves: leaves, root: root, sig: sg, at: time.Now().UTC(), cosigns: map[string][]byte{}}
+	if m := s.cosigns[ckptKey{leaves, root}]; m != nil {
+		for k, v := range m {
+			cs.cosigns[k] = v
+		}
+	}
+	s.ckpt = cs
+	return cs
+}
+
+func (s *Server) quorumLocked() int {
+	if s.c.Quorum > 0 {
+		return s.c.Quorum
+	}
+	n := 0
+	for _, nd := range s.nodes {
+		if nd.sess != nil && !nd.sess.fault {
+			n++
+		}
+	}
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+func (s *Server) fillCheckpointLocked(cs *ckptState) transport.Checkpoint {
+	q := s.quorumLocked()
+	cp := transport.Checkpoint{Leaves: cs.leaves, Root: hex.EncodeToString(cs.root[:]),
+		ServerSig: hex.EncodeToString(cs.sig), Quorum: q, At: cs.at}
+	for name := range cs.cosigns {
+		if _, ok := s.nodes[name]; ok {
+			cp.Cosigners = append(cp.Cosigners, name)
+		}
+	}
+	sort.Strings(cp.Cosigners)
+	cp.Agreed = cs.leaves > 0 && q > 0 && len(cp.Cosigners) >= q
+	return cp
+}
+
+// Checkpoint: the server's current canonical MMR checkpoint and co-signatures.
+func (s *Server) Checkpoint() transport.Checkpoint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cs := s.currentCheckpointLocked()
+	if cs == nil {
+		return transport.Checkpoint{}
+	}
+	return s.fillCheckpointLocked(cs)
+}
+
+func (s *Server) addCosign(n *node, leaves uint64, root, sg []byte) (transport.Checkpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cs := s.currentCheckpointLocked()
+	if cs == nil {
+		return transport.Checkpoint{}, errors.New("no checkpoint available")
+	}
+	if cs.leaves != leaves || !bytesEq(cs.root[:], root) {
+		return transport.Checkpoint{}, errors.New("stale checkpoint: fetch a fresh one")
+	}
+	msg := transport.CheckpointMsg(leaves, root)
+	if err := sig.Verify(n.key, transport.PurposeCkptNode, msg, sg, s.c.RequirePQ); err != nil {
+		return transport.Checkpoint{}, fmt.Errorf("cosign signature invalid: %w", err)
+	}
+	if _, already := cs.cosigns[n.name]; !already {
+		cp := append([]byte(nil), sg...)
+		cs.cosigns[n.name] = cp
+		k := ckptKey{leaves, cs.root}
+		if s.cosigns[k] == nil {
+			s.cosigns[k] = map[string][]byte{}
+		}
+		s.cosigns[k][n.name] = cp
+		if err := s.appendCosign(leaves, cs.root, n.name, cp); err != nil {
+			s.c.Log("server: persisting cosign: %v", err)
+		}
+		cpb := s.fillCheckpointLocked(cs)
+		if cpb.Agreed && !s.agreed[k] {
+			s.agreed[k] = true
+			short := hex.EncodeToString(cs.root[:])
+			s.c.Event("mmr.agreed", fmt.Sprintf("canonical MMR %d leaves root %s… co-signed by %d/%d nodes %v",
+				cs.leaves, short[:16], len(cpb.Cosigners), cpb.Quorum, cpb.Cosigners))
+		}
+		return cpb, nil
+	}
+	return s.fillCheckpointLocked(cs), nil
+}
+
 // Status: every enrolled node, with root agreement among nodes that reported
 // the same ledger length.
 func (s *Server) Status() []transport.NodeStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	cs := s.currentCheckpointLocked()
 	out := make([]transport.NodeStatus, 0, len(s.nodes))
 	roots := map[uint64]map[string]int{}
 	for _, n := range s.nodes {
@@ -553,6 +814,9 @@ func (s *Server) Status() []transport.NodeStatus {
 	for _, n := range s.nodes {
 		st := n.st
 		st.RootAgree = st.Root != "" && len(roots[st.RootLen]) == 1
+		if cs != nil && cs.leaves > 0 {
+			_, st.CkptSigned = cs.cosigns[n.name]
+		}
 		out = append(out, st)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -570,6 +834,9 @@ func (s *Server) Close() {
 			if n.sess != nil {
 				n.sess.conn.Close()
 			}
+		}
+		if s.canon != nil {
+			s.canon.Close()
 		}
 		s.mu.Unlock()
 	})

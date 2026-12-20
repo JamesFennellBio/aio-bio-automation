@@ -188,6 +188,52 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+func TestWirePacket(t *testing.T) {
+	var buf bytes.Buffer
+	p := Packet{Sender: SenderNode, Type: MRootReport, Body: []byte("hello"), Epoch: 7, Eon: 3}
+	if err := WritePacket(&buf, p); err != nil {
+		t.Fatal(err)
+	}
+	raw := buf.Bytes()
+	// sendertype 1 ‖ msgtype 1 ‖ msglen 4 ‖ msg 5 ‖ checksum 32 ‖ epoch 8 ‖ eon 4
+	if len(raw) != 1+1+4+len(p.Body)+32+8+4 {
+		t.Fatalf("packet length %d", len(raw))
+	}
+	if raw[0] != byte(SenderNode) || raw[1] != byte(MRootReport) {
+		t.Fatal("header fields misplaced")
+	}
+	if raw[2] != 0 || raw[3] != 0 || raw[4] != 0 || raw[5] != byte(len(p.Body)) {
+		t.Fatal("msglen not big-endian u32")
+	}
+	if string(raw[6:11]) != "hello" {
+		t.Fatal("msg not in layout position")
+	}
+	if raw[len(raw)-12] != 0 || raw[len(raw)-4] != 0 || raw[len(raw)-1] != 3 {
+		t.Fatal("epoch/eon trailer misplaced")
+	}
+	q, err := ReadPacket(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal("roundtrip:", err)
+	}
+	if q.Sender != p.Sender || q.Type != p.Type || !bytes.Equal(q.Body, p.Body) || q.Epoch != p.Epoch || q.Eon != p.Eon {
+		t.Fatal("fields lost")
+	}
+	// any single-byte flip breaks the checksum (or header validation)
+	for i := range raw {
+		bad := append([]byte(nil), raw...)
+		bad[i] ^= 1
+		if _, err := ReadPacket(bytes.NewReader(bad)); err == nil {
+			t.Fatalf("flip at byte %d accepted", i)
+		}
+	}
+	// truncated packet refused
+	for _, n := range []int{0, 3, 6, len(raw) - 1} {
+		if _, err := ReadPacket(bytes.NewReader(raw[:n])); err == nil {
+			t.Fatalf("truncated to %d accepted", n)
+		}
+	}
+}
+
 func TestUDP(t *testing.T) {
 	var id [8]byte
 	rand.Read(id[:])
