@@ -4,3 +4,5 @@ firmware/target/
 *.vault
 *.rune
 haystack-*/
+*.env
+.env.*
