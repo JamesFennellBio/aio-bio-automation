@@ -20,3 +20,7 @@ blake3 = { version = "=1.8.9", default-features = false }
 # SHA-512 only (no ed25519-dalek / PQ crate), no_std/no-alloc.
 curve25519-dalek = { version = "=4.1.3", default-features = false }
 sha2 = { version = "=0.10.9", default-features = false }
+# ML-DSA-65 (FIPS 204 final) verification matching Go crypto/mldsa
+# Verify(..., Options{Context: "qslims v1 rule table"}): RustCrypto ml-dsa,
+# no_std/no_alloc/no PKCS#8 (default features are alloc+getrandom+pkcs8).
+ml-dsa = { version = "=0.1.1", default-features = false }

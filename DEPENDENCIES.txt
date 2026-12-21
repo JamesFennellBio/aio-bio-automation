@@ -7,7 +7,11 @@ TOOLCHAIN (you need these)
                       crypto/mldsa needs a recent toolchain (1.27 has it).
   rust stable         ESP32-C6/C3 firmware (RISC-V: NO espup / Xtensa fork needed)
     + target riscv32imac-unknown-none-elf   (rustup target add …)
-    + espflash        flashing the boards (cargo install espflash)
+    + espflash        flashing the boards and `save-image --merge` for the VM
+                      (4.7.0 test build; cargo install espflash)
+  Espressif QEMU fork  OPTIONAL dev-only virtual ESP32-C6/C3 (`scripts/esp_vm`):
+                      qemu-riscv32-softmmu esp-develop-9.2.2 release + libslirp;
+                      installed outside the repo (~/.local/share/qslims/esp-qemu).
   air                 OPTIONAL, dev only: hot reload for `make dev`
   make                OPTIONAL: every target is a one-liner you can run by hand
 
@@ -61,8 +65,10 @@ RUST CRATES — firmware/esp32 (actually built now; see firmware/README.md)
   esp-println =0.18.0        auto-selected serial logging for boot/fire diagnostics
   qrul (local)              firmware/qrul path crate: no_std, zero deps, zero unsafe
   qslims-node (local)       firmware/node path crate: no_std sealed UDP + QRUL table store,
-                            depends ONLY on chacha20poly1305 =0.10.1 (no_std/no_alloc)
-                            and blake3 =1.8.9 (no_std), plus local qrul; Cargo.lock pins
+                            depends on chacha20poly1305 =0.10.1 (no_std/no_alloc),
+                            blake3 =1.8.9 (no_std), curve25519-dalek =4.1.3,
+                            sha2 =0.10.9, ml-dsa =0.1.1 (all no_std/no_alloc),
+                            plus local qrul; Cargo.lock pins
                             aead 0.5.2/chacha20 0.9.1/cipher 0.4.4/poly1305 0.8.0/
                             universal-hash 0.5.1/crypto-common 0.1.7/generic-array 0.14.7/
                             inout 0.1.4/subtle 2.6.1/zeroize 1.9.2/opaque-debug 0.3.1 +
@@ -70,11 +76,35 @@ RUST CRATES — firmware/esp32 (actually built now; see firmware/README.md)
   curve25519-dalek =4.1.3    node only: Ed25519ctx rule-table signature verify
                             (no_std/no_alloc, default-features=false; no precomputed)
   sha2 =0.10.9               node only: SHA-512 for Ed25519ctx (no_std)
-                            transitive: fiat-crypto 0.2.9/cpufeatures 0.2.17/digest 0.10.7/
-                            block-buffer 0.10.4/typenum 1.20.0 + prior graph; esp32 lock
-                            also pins libc 0.2.191 (local cache). NO TLS/ML-KEM/ML-DSA/
-                            Wi-Fi crate yet (hooks documented in firmware/README.md).
+  ml-dsa =0.1.1              node only: ML-DSA-65 FIPS 204 verify with context
+                            (RustCrypto, default-features=false => no_std/no-alloc,
+                            no PKCS#8/getrandom; MSRV 1.85; not independently audited)
+                            transitive: autocfg 1.5.2/cmov 0.5.4/crypto-common 0.2.2/
+                            ctutils 0.4.7/digest 0.11.3/hybrid-array 0.4.16/keccak 0.2.2/
+                            module-lattice 0.2.3/num-traits 0.2.19/shake 0.1.0/
+                            signature 3.0.0/sponge-cursor 0.1.0 + prior graph; esp32 lock
+                            also pins libc 0.2.191 (local cache). NO TLS/ML-KEM/Wi-Fi crate
+                            yet (hooks documented in firmware/README.md).
   Cargo.lock pins esp-rom-sys 0.1.5, esp-metadata-generated 0.5.3, esp32c6 0.24.0,
                              esp32c3 0.33.0 (MSRV-safe transitive graph)
-  PLANNED later (not added): ml-kem (RustCrypto), chacha20poly1305, blake3 no_std,
-                             heapless for node-side sealed UDP / crypto once wired.
+  OPTIONAL wifi feature (firmware/esp32, OFF by default; --features wifi):
+  esp-radio =1.0.0-beta.1    Wi-Fi station driver (default-features=false, wifi;
+                             rc.0 needs Rust 1.100/esp-hal 1.3, beta.1 is the
+                             newest compatible with pinned esp-hal 1.2.3/Rust 1.99.1)
+  esp-rtos =0.4.0            scheduler for radio/embassy (features esp-radio,esp-alloc,embassy)
+  esp-alloc =0.11.0          heap allocator macro (128 KiB heap in wifi main)
+  esp-sync =0.3.0            RawMutex for static sync<->async datagram channels
+  embassy-net =0.9.1         UDP + IPv4 + DHCPv4 stack (default-features=false)
+  embassy-sync =0.8.0        async channels
+  embassy-futures =0.1.2     select
+  embassy-executor =0.10.0   async task executor
+  embassy-time =0.5.2        async tick timer
+  static_cell =2.1.1         static allocations for stack/socket buffers
+                             All optional/off by default so default/QEMU images stay
+                             small (default C6 239 KB / C3 250 KB; wired wifi ~2.0 MB
+                             C6 / 1.9 MB C3). Pulls ~107 extra lock entries (231 total
+                             esp32 lock): duplicate PACs esp32c6 0.25 / esp32c3 0.34,
+                             esp-wifi-sys 0.3.0, esp-phy 0.3.0, smoltcp 0.13.1,
+                             esp-radio-rtos-driver 0.4.2, xarxa-driver, embassy drivers,
+                             linked_list_allocator/rlsf allocator backends.
+  PLANNED later (not added): ml-kem (RustCrypto) + TLS 1.3 app handshake/control channel.

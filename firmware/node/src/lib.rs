@@ -8,11 +8,12 @@
 //! * [`kdf`]: BLAKE3 derive_key KDF matching `go/internal/crypto/qhash`
 //!   (`qslims v1 udp c2s/s2c` session-key hooks),
 //! * [`link`]: node-side heartbeat + chaff state machine behind a
-//!   [`link::LinkTransport`] trait (a real Wi-Fi/UDP driver plugs in later;
-//!   without one the heartbeat sensor `HB` stays missing/false),
-//! * [`sig`]: real no_std Ed25519ctx verification of Go `sig` rule-table
-//!   signatures (purpose `"qslims v1 rule table"`), hybrid ML-DSA flag
-//!   fail-closed until an ML-DSA-65 verifier is linked,
+//!   [`link::LinkTransport`] trait; [`net::UdpTransport`] adapts any
+//!   non-blocking [`net::DatagramSocket`] to it (host loopback/fake socket or
+//!   the ESP32 Wi-Fi/UDP socket); without a transport `HB` stays missing/false,
+//! * [`sig`]: real no_std Ed25519ctx + ML-DSA-65 verification of Go `sig`
+//!   rule-table signatures (purpose `"qslims v1 rule table"`), classic
+//!   `flags=0` and hybrid `flags=1` (both halves required),
 //! * [`table`]: pulled/signed QRUL table apply with fail-closed
 //!   decode/validate/verifier hooks,
 //! * [`wire`]: control-channel wire packet framing (exact Go layout and BLAKE3
@@ -20,13 +21,13 @@
 //! * [`hardware`]: pure pin map, LEDC PWM duty mapping, ADC1 mV -> fixed-point
 //!   sensor calibration and PCNT tachometer RPM conversion (host-testable).
 //!
-//! The full PQ TLS 1.3 + ML-KEM-768/X25519 app handshake and the network
-//! driver are intentionally NOT implemented here: once the handshake yields
-//! the 32-byte session key `k` and 8-byte session id, call [`kdf::derive_udp_keys`]
-//! and construct a [`udp::Channel`] / [`link::NodeLink`]. Signed rule tables
-//! are verified by [`sig::RuleTableVerifier`] (Ed25519ctx with the pinned
-//! opnode/server key; see [`sig`]) through the [`table::TableVerifier`] hook.
-//! ML-DSA-65 hybrid signatures fail closed until an ML-DSA verifier is added.
+//! The full PQ TLS 1.3 + ML-KEM-768/X25519 app handshake is still not
+//! implemented here: once the handshake yields the 32-byte session key `k`
+//! and 8-byte session id, call [`kdf::derive_udp_keys`] and construct a
+//! [`udp::Channel`] / [`link::NodeLink`]. A platform datagram socket attaches
+//! through [`net::UdpTransport`] + [`net::DatagramSocket`]. Signed rule tables
+//! are verified by [`sig::RuleTableVerifier`] (pinned Ed25519 + ML-DSA-65 keys;
+//! see [`sig`]) through the [`table::TableVerifier`] hook.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -35,6 +36,7 @@
 pub mod hardware;
 pub mod kdf;
 pub mod link;
+pub mod net;
 pub mod sig;
 pub mod table;
 pub mod udp;

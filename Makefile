@@ -30,3 +30,6 @@ lite:
 
 clean:
 	rm -rf bin $(GO_DIR)/tmp
+
+esp-vm:
+	scripts/esp_vm --show

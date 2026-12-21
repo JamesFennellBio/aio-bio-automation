@@ -10,8 +10,8 @@
 //! [`crate::sig::RuleTableVerifier`]: it checks the Go `sig` wire format
 //! (`flags u8 | Ed25519ctx sig [64] | optional ML-DSA-65`) with what Go
 //! `crypto/ed25519.VerifyWithOptions{Context: "qslims v1 rule table"}` does,
-//! under the pinned opnode/server Ed25519 key. Hybrid ML-DSA-65 (`flags&1`)
-//! pushes fail closed until an ML-DSA verifier is linked. Any
+//! under the pinned opnode/server Ed25519 key, and ML-DSA-65 (`flags&1`, both
+//! halves required) with the pinned ML-DSA-65 public key. Any
 //! decode/validate/verifier failure leaves the previous table untouched (fail
 //! closed).
 

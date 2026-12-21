@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# esp_vm — build the Q-SLIMS ESP32 firmware for the Espressif QEMU machine and
+# boot it in a virtual ESP32-C6 (default) or ESP32-C3, exercising ROM + IDF
+# bootloader + app descriptor + signed QRUL table verify + rule VM loop.
+#
+# Requirements (installed outside the repo to keep the tree clean):
+#   Espressif QEMU fork (riscv32-softmmu) -> ~/.local/share/qslims/esp-qemu/qemu/bin
+#   espflash (for save-image --merge)    -> ~/.local/share/qslims/espflash/espflash
+# Both are also picked up from PATH if present.
+#
+# Usage: scripts/esp_vm [--chip c6|c3] [--seconds N] [--log FILE] [--show]
+# Exit: 0 when expected QRUL boot + rule lines were observed before timeout.
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CHIP=c6
+SECONDS_RUN=5
+LOG=/tmp/opencode/esp-vm-$$.log
+SHOW=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --chip) CHIP=$2; shift 2 ;;
+    --seconds) SECONDS_RUN=$2; shift 2 ;;
+    --log) LOG=$2; shift 2 ;;
+    --show) SHOW=1; shift ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    *) echo "esp_vm: unknown arg $1" >&2; exit 2 ;;
+  esac
+done
+
+case "$CHIP" in
+  c6) TARGET=riscv32imac-unknown-none-elf; MACHINE=esp32c6; FEATURES=qemu ;;
+  c3) TARGET=riscv32imc-unknown-none-elf; MACHINE=esp32c3; FEATURES=esp32c3,qemu ;;
+  *) echo "esp_vm: chip must be c6 or c3" >&2; exit 2 ;;
+esac
+
+QEMU_BASE=${QSLIMS_ESP_QEMU:-$HOME/.local/share/qslims/esp-qemu}
+QEMU=${QSLIMS_QEMU_SYSTEM_RISCV32:-$QEMU_BASE/qemu/bin/qemu-system-riscv32}
+[ -x "$QEMU" ] || QEMU=$(command -v qemu-system-riscv32 || true)
+[ -x "$QEMU" ] || { echo "esp_vm: Espressif qemu-system-riscv32 not found" >&2; exit 1; }
+if [ -d "$QEMU_BASE/slirp/usr/lib" ]; then
+  export LD_LIBRARY_PATH="$QEMU_BASE/slirp/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+ESPFLASH=${QSLIMS_ESPFLASH:-$HOME/.local/share/qslims/espflash/espflash}
+[ -x "$ESPFLASH" ] || ESPFLASH=$(command -v espflash || true)
+[ -x "$ESPFLASH" ] || { echo "esp_vm: espflash not found" >&2; exit 1; }
+
+mkdir -p "$(dirname "$LOG")"
+cd "$ROOT/firmware/esp32"
+if [ "$CHIP" = c6 ]; then
+  cargo build --release --target "$TARGET" --features "$FEATURES" >/dev/null
+else
+  cargo build --release --target "$TARGET" --no-default-features --features "$FEATURES" >/dev/null
+fi
+ELF="$ROOT/firmware/esp32/target/$TARGET/release/qslims-esp32"
+IMG="$ROOT/firmware/esp32/target/$MACHINE-qemu.bin"
+"$ESPFLASH" save-image --skip-update-check --chip "$MACHINE" --merge --flash-size 4mb "$ELF" "$IMG" >/dev/null
+
+set +e
+timeout "$SECONDS_RUN" "$QEMU" -nographic -machine "$MACHINE" \
+  -drive "file=$IMG,if=mtd,format=raw" >"$LOG" 2>&1
+rc=$?
+set -e
+if [ "$SHOW" = 1 ]; then cat "$LOG"; fi
+grep -q 'qsl: QRUL v1 loaded (5 rules, signed 141 B / 72 B table)' "$LOG" || {
+  echo "esp_vm: FAIL — signed QRUL table did not boot ($MACHINE)" >&2
+  tail -20 "$LOG" >&2; exit 1;
+}
+grep -q 'qsl: R2 Heater' "$LOG" && grep -q 'qsl: R4 Base' "$LOG" && grep -q 'qsl: R7 Valve' "$LOG" || {
+  echo "esp_vm: FAIL — QRUL default rules did not fire ($MACHINE)" >&2
+  tail -20 "$LOG" >&2; exit 1;
+}
+fires=$(grep -c '^qsl: R[0-9]' "$LOG" || true)
+lines=$(grep -c '^qsl: ' "$LOG" || true)
+echo "esp_vm: PASS $MACHINE · ELF $(stat -c%s "$ELF") B · image $(stat -c%s "$IMG") B · $fires rule fires · log $LOG (qemu rc=$rc)"

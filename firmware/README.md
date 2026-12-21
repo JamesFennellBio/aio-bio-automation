@@ -29,14 +29,17 @@ firmware/
 | `node/src/udp.rs` | Exact Go-parity 512-byte sealed UDP datagram channel: ChaCha20-Poly1305 (fixed-buffer in-place), per-direction keys, 1024-wide replay window updated only after tag verifies, chaff packets. |
 | `node/src/kdf.rs` | BLAKE3 `derive_key` KDF matching Go `qhash.KDF32` (u32 BE length-prefixed materials), `qslims v1 udp c2s/s2c` session-key hooks. |
 | `node/src/link.rs` | `LinkTransport` trait + `NodeLink` heartbeat/chaff state machine: 16-byte `ts u64 ‖ seq u64` heartbeat, echoed ack → RTT + authenticated `HB` (fixed-point ×100 seconds), chaff share `pct/(100-pct)` paced pseudo-randomly, `NullTransport` (offline). |
-| `node/src/sig.rs` | Real no_std **Ed25519ctx** verification matching Go `crypto/ed25519.VerifyWithOptions{Context: purpose}` (RFC 8032 `dom2(0, ctx)` + SHA-512 + `curve25519-dalek`); Go `sig` wire parser (`flags u8 ‖ Ed25519[64] ‖ optional ML-DSA-65`); `RuleTableVerifier` (`TableVerifier` impl pinned to an Ed25519 key with purpose `"qslims v1 rule table"`). ML-DSA flag `0x01` fails closed (`SigError::UnsupportedMlDsa`) until an ML-DSA-65 verifier is linked. |
+| `node/src/net.rs` | Platform-neutral datagram socket adapter: `DatagramSocket` (`send_datagram(&[u8;512])->bool`, non-blocking `recv_datagram(&mut [u8;513])->Option<usize>`), `UdpTransport<S>` implementing `LinkTransport` with `TransportStats` (sent/send_errors/received/valid_len/short/oversized/wrong_len), `NullSocket`. Wrong-length (short/0/oversized→513 marker) datagrams are passed to `NodeLink` which rejects them via `Channel::open` (`WrongSize`, `bad++`) and never refreshes `HB`. Host tests include fake socket + real `std` UDP loopback. |
+| `node/src/sig.rs` | Real no_std **Ed25519ctx** (`curve25519-dalek` + `sha2`) and **ML-DSA-65** verification (`ml-dsa 0.1.1`, FIPS 204 Algorithm 3 with context) matching Go `sig.Verify` / `crypto/mldsa.Verify` with purpose `"qslims v1 rule table"`; Go `sig` wire parser (`flags u8 ‖ Ed25519[64] ‖ optional ML-DSA-65[3309]`); classic `flags=0` unchanged, hybrid `flags=1` requires **both** halves; optional strict `require_pq`; `RuleTableVerifier` pins Ed25519 + ML-DSA-65 public keys. |
 | `node/src/table.rs` | `TableStore`: built-in/pulled/signed QRUL table apply, `Enc.Bytes(table)‖Enc.Bytes(sig)` parser, `TableVerifier` hook, decode + `validate()` fail-closed swap, never replaces on error. |
 | `node/src/wire.rs` | Control-channel wire packet framing (exact Go layout + BLAKE3 checksum), message type constants (`MRuleReq`/`MStatus`/`MRulePush`), `encode_packet`/`verify_packet`. |
 | `node/src/hardware.rs` | Pure pin map, LEDC PWM duty mapping (`actuator_duties`), ADC1 mV → fixed-point calibration, PCNT tach RPM conversion, `SAFE_STATE` forces 0%. |
 | `node/tests/link.rs` | Host tests: Go golden vectors (KDF, 512-B seal/open, wire frames, signed envelope), replay/auth, heartbeat/chaff + HB, table apply/reject paths, hardware calibration/duty mapping. |
-| `node/tests/sig.rs` | Host tests against real Go `internal/crypto/sig` vectors: Ed25519ctx valid, tampered table/signature, wrong purpose/context, bad flags/malformed wire, hybrid ML-DSA fail-closed, signed `TableStore` apply, ESP32 pinned key/embedded signed table match. |
+| `node/tests/sig.rs` | Host tests against real Go `internal/crypto/sig` vectors (Ed25519ctx + hybrid ML-DSA-65): valid PQ golden, tampered message/Ed half/ML half, wrong purpose/context, wrong Ed/ML key, bad flags/malformed/truncated, classic + strict `require_pq` policy, signed `TableStore` apply/reject, ESP32 pinned keys/embedded table/PQ body. |
 | `node/tests/data/link_vectors.rs` | Generated Go golden vectors (do not edit by hand; regenerate with `tools/linkvectors`). |
-| `esp32/src/main.rs` | Boot + 100 ms control loop: LEDC timer/channels, ADC1, PCNT, WDT, signed `TableStore` boot verify (`RuleTableVerifier` + pinned key), `qrul::step`, SAFE_STATE latch, PWM write, link poll (`HB` missing offline), heartbeat blink. |
+| `esp32/src/main.rs` | Boot + 100 ms control loop: LEDC timer/channels, ADC1, PCNT, WDT, signed `TableStore` boot verify (`RuleTableVerifier::new_hybrid` + pinned Ed25519/ML-DSA-65 keys), `qrul::step`, SAFE_STATE latch, PWM write, link poll (`HB` missing offline), heartbeat blink. Shared macro body for sync default/QEMU and async `wifi` entry (heap 128 KiB + esp-rtos scheduler + `net::delay_ms().await`). |
+| `esp32/src/net.rs` | Optional `wifi` feature only (never compiled in default/QEMU builds): `WifiNetConfig` (SSID/password/server IPv4/port/local port, no hardcoded secrets), `WifiNetError`, `WifiSocket` over static `esp_sync` channels, `WifiTransport = UdpTransport<WifiSocket>`, `start(spawner, WIFI, config)`, `start_scheduler(TIMG1, FROM_CPU_INTR0)`, async `delay_ms`. Uses esp-radio 1.0.0-beta.1 (newest compatible with esp-hal 1.2.3/Rust 1.99.1; rc.0 needs Rust 1.100/esp-hal 1.3), esp-rtos + embassy-net DHCPv4 + UDP tasks. Provisioning read from compile-time env (`QSLIMS_WIFI_SSID`, `QSLIMS_WIFI_PASS`, `QSLIMS_WIFI_SERVER`, `QSLIMS_WIFI_PORT`) at build time. |
+| `esp32/src/app_desc.rs` | 256-byte ESP-IDF application descriptor in `.flash.appdesc` (magic `0xABCD5432`) required by the ESP-IDF 2nd-stage bootloader and espflash. Zero-dependency `repr(C)` layout; one scoped `#[allow(unsafe_code)]` attribute for `link_section` (no unsafe blocks). |
 | `esp32/src/board.rs` | `Board` trait + `EspBoard` hardware impl: LEDC PWM actuator channels, ADC1 calibrated sensor reads, PCNT tach, LED, TIMG0 watchdog. |
 | `esp32/src/pinned_key.rs` | Generated pinned Ed25519 rule-table verification key (do not edit; emitted by `tools/linkvectors`). |
 | `esp32/src/table_source.rs` | `TableSource` trait; default returns flash-linked `table/default.qrul` bytes and the signed push body `table/default.qrul.signed`. |
@@ -105,7 +108,8 @@ parity for:
 - signed push envelope (`Enc(table) ‖ Enc(sig)`) parsing,
 - real Go `sig` wire signatures over the default table:
   - `flags=0 | Ed25519ctx[64]` accepted by the Rust verifier,
-  - `flags=0x01 | Ed25519[64] | ML-DSA-65[3309]` hybrid rejected fail-closed,
+  - `flags=0x01 | Ed25519[64] | ML-DSA-65[3309]` hybrid verified when both
+    halves are valid (Go golden PQ vector), any tampered half rejected,
   - wrong-purpose signature rejected as rule table (and accepted only under its
     own context), tampered table/signature rejected, bad/unknown flags and
     trailing/truncated bytes rejected.
@@ -227,17 +231,31 @@ compiled for both RISC-V targets and host-tested:
   within the heartbeat interval. `LinkParams::validate` mirrors Go
   `DecodeParams` (heartbeat ≥ 10 ms, chaff ≤ 90%). `LinkTransport` is the
   network hook: `send(&[u8;512])` and `recv(&mut [u8;513]) -> Option<usize>`.
+  `node/src/net.rs` (`UdpTransport<S: DatagramSocket>`) is the host-tested
+  adapter; ESP32's optional `wifi` feature supplies `WifiSocket` backed by
+  esp-radio + embassy-net DHCPv4/UDP tasks (static channels bridge the sync
+  link state machine to async tasks). In the default/QEMU build
   `NullTransport` is wired in `main.rs` today: it fails sends (counted) and
-  never yields datagrams; `HB` stays `None` until a real transport/handshake fills
-  the `Option<NodeLink>`.
-- **What is NOT implemented here (hooks documented):** the network driver
-  (Wi-Fi + UDP, e.g. `esp-wifi`/`embassy-net`) and the full TLS 1.3 +
-  ML-KEM-768/X25519 app handshake/transcript-signature protocol. Those are
-  large dependency graphs; `qslims-node` exposes the exact session id/key
-  enter points, transport trait, and `TableVerifier` hook so the handshake
-  layer can be added without touching QRUL or safety code. Rule-table
-  Ed25519ctx verification is implemented (`node/src/sig.rs`); no ML-KEM/TLS/
-  ML-DSA crates were added to firmware (see dependency notes).
+  never yields datagrams; `HB` stays `None`. In the `wifi` build the returned
+  `WifiTransport` is constructed at boot, but `NodeLink` stays `None` until
+  the app-level PQ TLS 1.3 + ML-KEM-768/X25519 handshake supplies the session
+  id/c2s/s2c keys (handshake not yet linked; see limits).
+  Async `wifi` entry uses `esp_alloc::heap_allocator!(size: 128 * 1024)` +
+  `esp_rtos::start(TIMG1, FROM_CPU_INTR0)` and awaits `net::delay_ms(100)`
+  each tick; default/QEMU stays sync, allocator-free, tiny. Builds:
+  `cargo build --release --locked --target riscv32imac-unknown-none-elf
+  --features esp32c6,wifi` (C6) and `... --target riscv32imc-unknown-none-elf
+  --no-default-features --features esp32c3,wifi` (C3). ELF sizes with real
+  wiring: C6 ~2.07 MB / C3 ~1.93 MB (vs 239 KB / 250 KB default). QEMU has
+  no Wi-Fi model, so `wifi` builds are compile/link-verified only here; see
+  bench checklist below.
+- **What is NOT implemented here (hooks documented):** the full TLS 1.3 +
+  ML-KEM-768/X25519 app handshake/transcript-signature protocol. `qslims-node`
+  exposes the exact session id/key entry points, transport trait, and
+  `TableVerifier` hook so the handshake layer can be added without touching
+  QRUL or safety code. Rule-table Ed25519ctx + ML-DSA-65 verification is
+  implemented (`node/src/sig.rs`). No ML-KEM/TLS crate yet (see dependency
+  notes).
 
 ### Signed / pulled QRUL table apply
 
@@ -271,18 +289,25 @@ framing (`node/src/wire.rs`) and the QRUL VM:
   `"qslims v1 rule table"` (`kdf::PURPOSE_RULES`). Wire format is Go `sig`:
   `flags u8 ‖ Ed25519 sig[64] ‖ (flags & 0x01) ML-DSA-65 sig`; unknown flags,
   short signatures and trailing bytes (classic only) are rejected.
-- **ML-DSA policy (documented hook):** no ML-DSA-65 verify crate is linked
-  yet. Any signature with `flags & 0x01` is rejected fail-closed
-  (`SigError::UnsupportedMlDsa`) — we never ignore the PQ half and never accept
-  a classic-only downgrade of a hybrid signature. When an ML-DSA-65 verifier
-  is added, extend `verify_signature` to verify the trailing ML-DSA part too
-  (Go verifies **both** halves) and make the policy configurable per node.
-- **ESP32 boot wiring:** `main.rs` constructs `RuleTableVerifier` from the
-  generated pinned key (`pinned_key.rs`) and loads the embedded signed default
-  table via `TableStore::apply_signed(table/default.qrul.signed, &verifier)`;
-  any signature/frame/decode/validate error logs and resets the chip (fail
-  closed). The same `apply_signed` path accepts future control-channel
-  `MRulePush` pushes.
+- **ML-DSA-65 verification (implemented):** `verify_mldsa65_ctx` uses
+  RustCrypto `ml-dsa =0.1.1` (`default-features=false`, no_std/no-alloc/no
+  PKCS#8) `verify_with_context` (FIPS 204 Algorithm 3, matching Go
+  `crypto/mldsa.Verify(..., Options{Context: purpose})`). Hybrid wire
+  (`flags=1`) has exact length `1 + 64 + 3309 = 3374` and **both** Ed25519ctx
+  and ML-DSA-65 must verify; we never ignore the PQ half and never accept a
+  classic-only downgrade. Classic `flags=0` stays 65 bytes with trailing bytes
+  rejected; optional `require_pq` / `RuleTableVerifier::with_require_pq(true)`
+  mirrors Go `requirePQ` (`SigError::NeedPq` for classic-only). Classic-only
+  wrapper with a PQ signature returns `SigError::NoPqKey`. Unknown flags,
+  malformed/truncated lengths, wrong key/purpose/message fail closed.
+- **ESP32 boot wiring:** `main.rs` constructs
+  `RuleTableVerifier::new_hybrid(PINNED_RULE_TABLE_ED25519,
+  PINNED_RULE_TABLE_MLDSA65)` from the generated pinned keys (`pinned_key.rs`)
+  and loads the embedded signed default table via
+  `TableStore::apply_signed(table/default.qrul.signed, &verifier)`, then
+  decodes + validates; any signature/frame/decode/validate error logs and resets
+  the chip (fail closed). The same `apply_signed` path accepts future
+  control-channel `MRulePush` pushes (classic or hybrid).
 - **Wire framing** (`wire.rs`): exact Go layout
   `sendertype u8 ‖ msgtype u8 ‖ msglen u32 BE ‖ msg ‖ checksum[32] ‖ epoch# u64 BE ‖ eon# u32 BE`,
   checksum = BLAKE3-256 over `"qslims v1 wire packet"` raw bytes + sender +
@@ -420,9 +445,26 @@ runner is installed (`.cargo/config.toml` sets `runner = "espflash flash --monit
       Ed25519ctx challenge hash. Direct transitive crates compiled:
       `digest 0.10.7`, `block-buffer 0.10.4`, `crypto-common 0.1.7`,
       `generic-array 0.14.7`, `typenum 1.20.0`, `cpufeatures 0.2.17`.
-    - No `ed25519-dalek`, ML-DSA/PQ, TLS, ML-KEM or Wi-Fi crate was added.
-      ML-DSA-65 hybrid signature verification remains a documented fail-closed
-      hook in `node/src/sig.rs`.
+    - **New for R4-1:** `ml-dsa = "=0.1.1"` (`default-features=false`,
+      no_std/no-alloc/no PKCS#8/getrandom; RustCrypto FIPS 204 final, MSRV 1.85;
+      not independently audited) — ML-DSA-65 `verify_with_context` parity with
+      Go `crypto/mldsa`. Transitive in node lock: `autocfg 1.5.2`, `cmov 0.5.4`,
+      `crypto-common 0.2.2`, `ctutils 0.4.7`, `digest 0.11.3`,
+      `hybrid-array 0.4.16`, `keccak 0.2.2`, `module-lattice 0.2.3`,
+      `num-traits 0.2.19`, `shake 0.1.0`, `signature 3.0.0`,
+      `sponge-cursor 0.1.0`.
+    - **New for R4-2 (optional `wifi` feature, off by default):**
+      `esp-radio = "=1.0.0-beta.1"` (default-features=false, feature `wifi`;
+      rc.0 needs Rust 1.100/esp-hal 1.3), `esp-rtos = "=0.4.0"`,
+      `esp-alloc = "=0.11.0"`, `esp-sync = "=0.3.0"`,
+      `embassy-net = "=0.9.1"` (udp, proto-ipv4, dhcpv4),
+      `embassy-sync = "=0.8.0"`, `embassy-futures = "=0.1.2"`,
+      `embassy-executor = "=0.10.0"`, `embassy-time = "=0.5.2"`,
+      `static_cell = "=2.1.1"`. Pulls duplicate PACs (esp32c6 0.25 /
+      esp-wifi-sys / esp-phy 0.3.0 / smoltcp 0.13.1 / embassy stack; ~107 extra
+      lock entries, 231 total for esp32 crate) and a global heap; only built
+      with `--features wifi`.
+    - No `ed25519-dalek`, TLS or ML-KEM crate yet.
     - Justification summary for `DEPENDENCIES.txt` (lead to add): the two
       crypto crates are the minimum no_std/no-alloc primitives required to
       speak the existing Go sealed-UDP protocol byte-for-byte on the node, and
@@ -473,11 +515,12 @@ runner is installed (`.cargo/config.toml` sets `runner = "espflash flash --monit
 
 ## `unsafe` audit
 
-**Zero `unsafe` blocks in all Q-SLIMS firmware source.** All crates carry
-`#![forbid(unsafe_code)]` (`qrul/src/lib.rs`, `node/src/lib.rs`,
-`esp32/src/main.rs`; tests inherit from the crate / have no unsafe). The new
-`node/src/sig.rs` and generated `esp32/src/pinned_key.rs` contain no unsafe;
-`forbid(unsafe_code)` would reject it at compile time.
+**Zero `unsafe` blocks in all Q-SLIMS firmware source.** `qrul/src/lib.rs`,
+`node/src/lib.rs` and `esp32/src/board.rs` (module-level denies on main) carry
+`#![forbid(unsafe_code)]`; `esp32/src/main.rs` uses `#![deny(unsafe_code)]`
+with one scoped `#[allow(unsafe_code)]` attribute for the `.flash.appdesc`
+link-section placement in `esp32/src/app_desc.rs` (attribute only, no unsafe
+block). The generated `esp32/src/pinned_key.rs` contains no unsafe.
 
 Verified by:
 
@@ -494,24 +537,87 @@ macro / crypto crate internals (not our code; no `unsafe` blocks are written
 here). If a future hardware driver needs `unsafe`, keep it minimal, wrap it
 behind `Board`, and list every block in the change report per project rules.
 
+
+## Virtual ESP32 in Espressif QEMU (no board needed)
+
+`scripts/esp_vm` builds the real ESP32 firmware with the `qemu` cargo feature,
+merges a 4 MB flash image with `espflash save-image --merge` (ESP-IDF 2nd-stage
+bootloader + default partition table + app), and boots it in the Espressif
+QEMU fork:
+
+```sh
+scripts/esp_vm --chip c6 --seconds 3 --show   # defaults to c6
+scripts/esp_vm --chip c3 --seconds 3 --show
+# or: make esp-vm
+```
+
+Verified locally (2026-12-21): both `esp32c6` and `esp32c3` machines boot the
+ROM + IDF bootloader, find the 256-byte `.flash.appdesc`
+(`firmware/esp32/src/app_desc.rs`), verify the signed embedded QRUL table
+against the pinned Ed25519 key, print
+`qsl: QRUL v1 loaded (5 rules, signed 141 B / 72 B table)`, and run the rule
+VM loop (default table rules R2/R4/R7 fire and log actuator changes for the
+deterministic probe inputs; C6 ELF 210,056 B, C3 ELF 220,736 B at last run).
+The bootlog is captured under `/tmp/opencode/`.
+
+The emulator and flasher are external development tools (not repo deps,
+installed outside the tree or found on `PATH`):
+
+- Espressif QEMU fork `qemu-riscv32-softmmu` (release `esp-develop-9.2.2-*`):
+  `~/.local/share/qslims/esp-qemu/qemu/bin/qemu-system-riscv32` (+ `libslirp`
+  in `slirp/usr/lib`, set via `LD_LIBRARY_PATH` by the script).
+- `espflash` 4.7.0: `~/.local/share/qslims/espflash/espflash`.
+
+**What the `qemu` feature changes (never enable on hardware):**
+
+- Uses uncalibrated `AdcConfig::enable_pin` instead of `enable_pin_with_cal`:
+  the Espressif QEMU ESP32-C6 machine does not model the APB SARADC/eFuse
+  calibration data, so the real `AdcCalCurve` fallback calibration loop spins
+  forever waiting for conversion-done.
+- Feeds deterministic synthetic probe millivolts through the real
+  `hardware::adc_mv_to_fixed` conversion + QRUL VM: T 140 mV → 14.00 °C
+  (R2), pH 1532 mV → 6.50 (R4), DO 1320 mV → 40.00 % (R7), OD 248 mV → 0.30,
+  P 330 mV → 1.00. The real LEDC/PCNT/watchdog code still runs; QEMU does not
+  model LEDC/PCNT/SARADC, so their register accesses are no-ops/zero reads.
+- The default release build (no `qemu` feature) is unchanged and still uses
+  `AdcCalCurve` + real hardware pins.
+
+The `.flash.appdesc` descriptor is a local `repr(C)` `EspAppDesc` static (no
+extra dependency; layout matches ESP-IDF `esp_app_desc_t`, magic `0xABCD5432`).
+Because Rust flags `#[link_section]` as unsafe code, `esp32/src/main.rs` uses
+`#![deny(unsafe_code)]` with a single scoped `#[allow(unsafe_code)]` on that
+attribute (no unsafe blocks). All other firmware crates keep
+`#![forbid(unsafe_code)]`.
+
+QEMU does **not** emulate Wi-Fi/Bluetooth, SARADC, LEDC PWM or PCNT, so the VM
+validates boot/image/table/signature/rule-loop logic only; real analog
+calibration, PWM outputs and Wi-Fi need physical hardware or a future QEMU
+peripheral model.
 ## Known limits / next steps
 
-- **No network transport yet:** Wi-Fi/UDP stack and PQ TLS 1.3 + ML-KEM/X25519
-  handshake are not linked into the image (dependency weight). The sealed-UDP
-  channel, KDF, wire framing, heartbeat/chaff state machine, and table hooks
-  are complete and cross-language golden-tested; attach a `LinkTransport` and
-  set `link = Some(NodeLink::new(...))` from the handshake to enable heartbeats
-  and `HB`.
-- **Signature crypto now linked for Ed25519ctx:** `RuleTableVerifier` verifies
-  Go `sig` classic signatures (`flags=0`, Ed25519ctx purpose
-  `"qslims v1 rule table"`) and boot verifies the embedded signed default
-  table. **ML-DSA-65 is still a hook:** any hybrid signature (`flags & 0x01`)
-  fails closed (`SigError::UnsupportedMlDsa`) until an ML-DSA-65 verifier is
-  added; then verify the trailing ML-DSA part too and expose the
-  classic-only/hybrid policy as node config. The pinned key in
-  `esp32/src/pinned_key.rs` is currently the deterministic key emitted by
+- **Network transport software is optional/feature-gated; PQ handshake is
+  still absent:** `node/src/net.rs` (`DatagramSocket`/`UdpTransport`) is
+  host-tested; the ESP32 `wifi` cargo feature builds a real esp-radio 1.0.0-beta.1
+  + esp-rtos + embassy-net DHCPv4/UDP transport (off by default to keep the
+  safety image tiny; ~2 MB wired ELF). The sealed-UDP channel, KDF, wire framing,
+  heartbeat/chaff state machine, and table hooks are complete and cross-language
+  golden-tested. The full TLS 1.3 + ML-KEM-768/X25519 app handshake and control
+  channel are not linked yet; when the handshake yields session keys, attach
+  the returned `WifiTransport` to `NodeLink` and set `link = Some(...)` to
+  enable heartbeats, `HB` and signed table pulls/pushes. QEMU has no Wi-Fi model;
+  physical bench checklist: board + espflash, SSID/password + DHCPv4 AP, server
+  UDP addr/port/firewall, verify association/DHCP, sealed 512-B heartbeat/ack,
+  HB/R9 latch, chaff, wrong-length/oversized drops, reconnect, heap/reconnect
+  tuning, then flash image. Build-time provisioning env vars: `QSLIMS_WIFI_SSID`,
+  `QSLIMS_WIFI_PASS`, `QSLIMS_WIFI_SERVER`, `QSLIMS_WIFI_PORT` (never commit
+  secrets).
+- **Signature crypto linked for Ed25519ctx + ML-DSA-65:** `RuleTableVerifier`
+  verifies Go `sig` classic (`flags=0`) and hybrid (`flags=1`, both halves
+  required) signatures with purpose `"qslims v1 rule table"`, and boot verifies
+  the embedded signed default table. The pinned Ed25519 + ML-DSA-65 keys in
+  `esp32/src/pinned_key.rs` are the deterministic keys emitted by
   `tools/linkvectors`; provision the deployed join-bundle/operator identity
-  key before field deployment. The control channel itself is still not linked
+  keys before field deployment. The control channel itself is still not linked
   (see network limit above), so pushed signed tables will call the same
   `apply_signed` path once a `LinkTransport` is attached.
 - **ESP32-C3 RPM is missing** (no PCNT driver/peripheral in esp-hal 1.2.3 C3

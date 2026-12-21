@@ -143,3 +143,28 @@ Rules: name worker, claim on bus, interface early, own dirs only, no docs/CHAT/A
 - **R3-2 fidui DONE:** FIDO2 vault UI commands/prompts/hints + build-tag preflight; tests default+tag.
 - **R3-3 fwverify DONE:** no_std Ed25519ctx verifier + Go golden vectors + esp32 pinned signed table; C6/C3 ELFs rebuilt; 19 node tests, 12 qrul; zero unsafe.
 - **R3-4 broadcast DONE:** `internal/feed` public checkpoint/cipher HTTP feed via proxy h1+h2, `/qslims` reserved, `-broadcast` default on, tests.
+
+
+---
+
+## Round 4 — non-physical remainder + ESP VM (2026-12-21)
+
+| Task | Worker | Owns | Goal |
+|---|---|---|---|
+| R4-1 | `worker-mldsa` | `firmware/node/src/sig.rs`, `firmware/node/tests/sig.rs`, `firmware/node/Cargo.toml`, `firmware/node/Cargo.lock`, `firmware/tools/linkvectors/**`, `firmware/esp32/src/pinned_key.rs`, `firmware/esp32/src/main.rs` (minimal verifier wiring) | Real no_std ML-DSA-65 verification for Go `sig` hybrid wire (`flags=1 | Ed25519 | ML-DSA-65`, purpose `qslims v1 rule table`), matching Go `crypto/mldsa` FIPS 204; pinned ML-DSA pubkey from linkvectors; classic-only path unchanged; reject bad half/no downgrade; golden vectors valid/tampered/wrong-purpose/wrong-key; boot QEMU still passes; clippy/fmt/tests green; zero unsafe blocks. |
+| R4-2 | `worker-wifi` | `firmware/esp32/Cargo.toml`, `firmware/esp32/Cargo.lock`, new `firmware/esp32/src/net.rs` + new `firmware/node/src/net*.rs` only (no edits to node Cargo.toml/sig/link/udp/kdf/esp32 main) | Software Wi-Fi/UDP `LinkTransport` for ESP32-C6/C3 if feasible under esp-hal 1.2.3/Rust 1.99, feature-gated off by default so QEMU/default builds stay green; unit-test adapter logic host-side; if Wi-Fi stack deps are incompatible/heavy, implement minimal `UdpTransport` adapter + tests and document exact remaining hook. Report blockers. |
+
+Lead owns VM harness (`scripts/esp_vm` done: Espressif QEMU boot C6 + C3, signed table + rules), cleanup audit, docs, integration, signed commits. Rules: name/claim/interface/done on bus, own dirs only, no docs/CHAT/AGENT_BUS edits by hand, no git add/commit/reset, lead integrates/tests/commits.
+
+### Round 4 completion (2026-12-21 ~01:35Z)
+
+- **R4-1 mldsa DONE:** real no_std ML-DSA-65 verify via `ml-dsa 0.1.1` matching Go
+  `crypto/mldsa` context; hybrid `flags=1` verifies both halves; pinned ML-DSA key +
+  Go golden PQ vectors; node 25 tests, clippy/fmt clean; QEMU C6/C3 boot default and
+  hybrid PQ signed table pass; zero unsafe blocks.
+- **R4-2 wifi DONE:** `node/src/net.rs` `DatagramSocket`/`UdpTransport` host-tested
+  (fake + std UDP loopback, HB=3000@30s, chaff, wrong-length drops); optional ESP32
+  `wifi` feature (`esp-radio 1.0.0-beta.1`, esp-rtos, embassy-net) wired in `main.rs`
+  async entry (heap/scheduler/delay), compile-time env provisioning; C6/C3 wifi builds
+  + clippy clean, ~2.0/1.9 MB; default/QEMU unchanged; QEMU has no Wi-Fi (bench test
+  remains). Lead wired main, updated docs/README/DEPENDENCIES, kept zero unsafe blocks.

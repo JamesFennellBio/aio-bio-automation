@@ -127,7 +127,9 @@ Done (multi-agent, 4 sessions via `scripts/bus` / `docs/AGENTS.md`):
   `docs/CHAT-2026-12-20-deepseek.md`.
 - **Tests:** `go vet`, `go test ./...`, `-tags lite`, race on canon/transport/ledger/server,
   `cargo test` in firmware/qrul (12 passed) and ESP release builds all green. No `unsafe`
-  blocks in any Q-SLIMS source (firmware crates `#![forbid(unsafe_code)]`).
+  blocks in any Q-SLIMS source (`qrul`/`node` `#![forbid(unsafe_code)]`; `esp32/src/main.rs`
+  `#![deny(unsafe_code)]` with one scoped `#[allow(unsafe_code)]` attribute for
+  `.flash.appdesc` `link_section` in `app_desc.rs` — attribute only, no unsafe blocks).
 Round 2 (all 7 concurrent workers complete; see docs/AGENTS.md):
 - **opkeys**: `internal/opkeys` vault-backed `.opnode-keys` (sciSeed+opSeed), hidden termios
   unlock (password/diceware/keyfile), real default `qslims-mock` path + explicit `-dev`
@@ -171,10 +173,53 @@ Round 3 (4 workers, all complete):
 - **Public cipher broadcast**: new `internal/feed` HTTP handler (`/qslims/`, `/health`,
   `/checkpoint`, `/cipher/<seq>` raw sealed ledger cipher bytes/no plaintext, safe CORS/
   headers); proxy `Config.Broadcast` reserves `/qslims*` before upstream, HTTP/1.1+h2;
-  `qslims-server run -broadcast` default on; e2e tests h1/h2/upstream isolation.
-Still open: ESP Wi-Fi/UDP physical transport + bench calibration/flashing (hooks ready),
-ML-DSA-65 verifier on device (fail-closed hook), dev leftovers cleanup (`go/tmp/*`),
-optional deeper admin ops, physical FIDO2 make/derive touch test.
+  `qslims-server run -broadcast` default on; e2e tests h1/h2/upstream isolation. Live real-binary smoke
+  verified 2026-12-21 over HTTP/2 (health/checkpoint/cipher 1364 B/404/security headers);
+  endpoint reference in `docs/BROADCAST.md`.
+Round 4 (complete): **virtual ESP32 in Espressif QEMU + non-physical remainder**
+- **ESP VM**: `scripts/esp_vm` (also `make esp-vm`) builds `qemu`-feature firmware and
+  boots it on `esp32c6` and `esp32c3` machines (ROM + ESP-IDF 2nd-stage bootloader +
+  merged 4 MB flash image via espflash 4.7.0): app descriptor `.flash.appdesc`
+  (`firmware/esp32/src/app_desc.rs`), signed QRUL table verify, default rules R2/R4/R7
+  fire (both chips PASS: QEMU ELF C6 233,868 B / C3 249,380 B; default release ELF
+  C6 239,320 B / C3 249,936 B; 59 rule fires in 3 s VM run). QEMU lacks SARADC/LEDC/
+  PCNT/Wi-Fi, so `qemu` feature skips blocking ADC eFuse calibration and feeds
+  deterministic synthetic probe mV through real conversion/QRUL VM. External dev tools
+  (not repo deps): Espressif QEMU 9.2.2 fork in `~/.local/share/qslims/esp-qemu`,
+  espflash 4.7.0 in `~/.local/share/qslims/espflash`.
+- **ML-DSA-65 verifier**: `node/src/sig.rs` uses RustCrypto `ml-dsa =0.1.1`
+  (`default-features=false`, no_std/no-alloc) `verify_with_context` FIPS 204 Algorithm 3
+  — exact parity with Go `crypto/mldsa` golden PQ vector. Classic `flags=0` unchanged;
+  hybrid `flags=1` exact 3374 B requires BOTH Ed25519ctx + ML-DSA-65; optional strict
+  `require_pq`; bad/truncated/unknown flags/wrong keys fail closed. Pinned Ed25519 +
+  1952-B ML-DSA-65 keys in `pinned_key.rs`; linkvectors emits `RULE_TABLE_PUB_MLDSA65`,
+  `RULE_TABLE_SIG_PQ_WRONG_PURPOSE`, `SIGNED_BODY_GO_PQ`. ESP32 boot uses
+  `RuleTableVerifier::new_hybrid`; QEMU also booted hybrid-PQ signed table on both chips.
+  Tests: node 25 passed (4 net + 12 link + 9 sig), qrul 12. Deps: `ml-dsa 0.1.1` +
+  transitives in `DEPENDENCIES.txt`; no new Go modules.
+- **Software Wi-Fi/UDP transport**: `node/src/net.rs` host-tested `DatagramSocket` +
+  `UdpTransport` (`LinkTransport`), `TransportStats`, wrong-length/oversized/empty drops
+  fail closed; 4 tests incl fake socket + real std UDP loopback (heartbeat/ack, HB=3000
+  at 30 s, chaff, replay, 511/600/0-byte drops). ESP32 optional `wifi` feature (OFF by
+  default; `esp-radio 1.0.0-beta.1` + esp-rtos 0.4.0 + embassy-net DHCPv4/UDP; rc.0 needs
+  Rust 1.100/esp-hal 1.3) in `esp32/src/net.rs`, wired in `main.rs` via cfg-gated async
+  entry (128 KiB heap, TIMG1/FROM_CPU_INTR0 scheduler, `net::delay_ms().await`) and
+  compile-time provisioning env `QSLIMS_WIFI_SSID/PASS/SERVER/PORT` (no hardcoded
+  secrets). `cargo build --release --locked --features esp32c6,wifi` and C3 wifi build
+  green (~2.0 MB / 1.9 MB); clippy -D warnings clean both chips; QEMU/default unaffected.
+  QEMU has no Wi-Fi model; physical association/DHCP/heartbeat/R9/chaff/reconnect bench
+  test still needed. Option deps documented in `DEPENDENCIES.txt`.
+- **Live broadcast smoke + docs**: real server over HTTP/2 verified `/qslims/health`,
+  `/checkpoint`, `/cipher/0` (1364 B sealed bytes), `/cipher/99999` 404, security headers;
+  endpoints documented in `docs/BROADCAST.md`.
+- **Dev leftovers**: cleaned `go/tmp/server-dev`, `go/tmp/link-opnode-2.*`,
+  `go/tmp/bin/qslims-server`, `go/tmp/build-errors.log`; kept
+  `files.plaintext-imported-*` + corrupt ledger snapshot for James to review.
+- **Still open (hardware/bench/physical-only)**: physical Wi-Fi association/DHCP/UDP
+  heartbeat/R9/chaff/reconnect on ESP32 boards + flash/bench ADC calibration; physical
+  FIDO2 make/derive touch/PIN test; full app-level PQ TLS 1.3 + ML-KEM/X25519 handshake
+  and control channel link into firmware (software, not yet implemented); review/delete
+  retained dev data (`go/tmp/files.plaintext-imported-*`, `ledger.qlog.corrupt-*`).
 
 Previous day-3 detail:
 Done:

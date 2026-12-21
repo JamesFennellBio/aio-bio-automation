@@ -31,8 +31,10 @@
 //! forces every actuator duty to 0% regardless of the actuator table; the
 //! heartbeat LED keeps blinking to show the MCU/watchdog is alive.
 
+#[cfg(not(feature = "qemu"))]
+use esp_hal::analog::adc::AdcCalCurve;
 use esp_hal::{
-    analog::adc::{Adc, AdcCalCurve, AdcCalScheme, AdcChannel, AdcConfig, AdcPin, Attenuation},
+    analog::adc::{Adc, AdcCalScheme, AdcChannel, AdcConfig, AdcPin, Attenuation},
     delay::Delay,
     gpio::{DriveMode, Level, Output, OutputConfig, OutputPin},
     ledc::{
@@ -83,11 +85,22 @@ pub trait Board {
     /// Pet the hardware watchdog.
     fn feed_watchdog(&mut self);
 
-    /// Blocking delay for the control tick.
+    /// Blocking delay for the control tick (unused in the async `wifi` build,
+    /// which awaits `net::delay_ms` so radio/network tasks get polled).
+    #[cfg_attr(feature = "wifi", allow(dead_code))]
     fn delay_ms(&mut self, ms: u32);
 }
 
+/// Calibration scheme for the ADC pins: `AdcCalCurve` on hardware, raw
+/// uncalibrated pins in the QEMU harness (eFuse calibration/ADC peripheral is
+/// not modelled by the emulator and would block in the fallback loop).
+#[cfg(feature = "qemu")]
+type EspCal<'d> = ();
+#[cfg(not(feature = "qemu"))]
+type EspCal<'d> = AdcCalCurve<ADC1<'d>>;
+
 /// ESP32-C6/C3 implementation of [`Board`].
+#[cfg_attr(feature = "qemu", allow(dead_code))]
 pub struct EspBoard<'d> {
     led: Output<'d>,
     heater: Channel<'d, LowSpeed>,
@@ -95,11 +108,11 @@ pub struct EspBoard<'d> {
     valve: Channel<'d, LowSpeed>,
     agitator: Channel<'d, LowSpeed>,
     adc: Adc<'d, ADC1<'d>, Blocking>,
-    t_pin: AdcPin<esp_hal::peripherals::GPIO0<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
-    ph_pin: AdcPin<esp_hal::peripherals::GPIO1<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
-    do_pin: AdcPin<esp_hal::peripherals::GPIO2<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
-    od_pin: AdcPin<esp_hal::peripherals::GPIO3<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
-    p_pin: AdcPin<esp_hal::peripherals::GPIO4<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
+    t_pin: AdcPin<esp_hal::peripherals::GPIO0<'d>, ADC1<'d>, EspCal<'d>>,
+    ph_pin: AdcPin<esp_hal::peripherals::GPIO1<'d>, ADC1<'d>, EspCal<'d>>,
+    do_pin: AdcPin<esp_hal::peripherals::GPIO2<'d>, ADC1<'d>, EspCal<'d>>,
+    od_pin: AdcPin<esp_hal::peripherals::GPIO3<'d>, ADC1<'d>, EspCal<'d>>,
+    p_pin: AdcPin<esp_hal::peripherals::GPIO4<'d>, ADC1<'d>, EspCal<'d>>,
     #[cfg(feature = "esp32c6")]
     _tach_pin: Input<'d>,
     #[cfg(feature = "esp32c6")]
@@ -111,6 +124,7 @@ pub struct EspBoard<'d> {
     #[cfg(feature = "esp32c6")]
     rpm_fixed: Option<i32>,
     timg0: TimerGroup<'d, TIMG0<'d>>,
+    #[cfg_attr(feature = "wifi", allow(dead_code))]
     delay: Delay,
 }
 
@@ -167,16 +181,22 @@ impl<'d> EspBoard<'d> {
 
         // ADC1 channels with eFuse curve calibration (read_oneshot returns mV).
         let mut adc_config = AdcConfig::new();
-        let mut t_pin =
-            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(t_pin, Attenuation::_11dB);
-        let mut ph_pin =
-            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(ph_pin, Attenuation::_11dB);
-        let mut do_pin =
-            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(do_pin, Attenuation::_11dB);
-        let mut od_pin =
-            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(od_pin, Attenuation::_11dB);
-        let mut p_pin =
-            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(p_pin, Attenuation::_11dB);
+        #[cfg(not(feature = "qemu"))]
+        let (mut t_pin, mut ph_pin, mut do_pin, mut od_pin, mut p_pin) = (
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(t_pin, Attenuation::_11dB),
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(ph_pin, Attenuation::_11dB),
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(do_pin, Attenuation::_11dB),
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(od_pin, Attenuation::_11dB),
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(p_pin, Attenuation::_11dB),
+        );
+        #[cfg(feature = "qemu")]
+        let (mut t_pin, mut ph_pin, mut do_pin, mut od_pin, mut p_pin) = (
+            adc_config.enable_pin(t_pin, Attenuation::_11dB),
+            adc_config.enable_pin(ph_pin, Attenuation::_11dB),
+            adc_config.enable_pin(do_pin, Attenuation::_11dB),
+            adc_config.enable_pin(od_pin, Attenuation::_11dB),
+            adc_config.enable_pin(p_pin, Attenuation::_11dB),
+        );
         let adc = Adc::new(adc1, adc_config);
         // Keep the pin bindings alive inside the struct (they are used by
         // `read_sensor` through the fields below).
@@ -238,6 +258,7 @@ impl<'d> EspBoard<'d> {
         }
     }
 
+    #[cfg_attr(feature = "qemu", allow(dead_code))]
     fn sample_adc_mv<PIN, CS>(
         adc: &mut Adc<'d, ADC1<'d>, Blocking>,
         pin: &mut AdcPin<PIN, ADC1<'d>, CS>,
@@ -292,16 +313,35 @@ impl Board for EspBoard<'_> {
         match sensor {
             Sensor::Rpm => self.sample_rpm(),
             Sensor::Hb => None, // driven by the authenticated link in main.rs
+            #[cfg(not(feature = "qemu"))]
             Sensor::T => Self::sample_adc_mv(&mut self.adc, &mut self.t_pin)
                 .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            #[cfg(not(feature = "qemu"))]
             Sensor::Ph => Self::sample_adc_mv(&mut self.adc, &mut self.ph_pin)
                 .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            #[cfg(not(feature = "qemu"))]
             Sensor::Do => Self::sample_adc_mv(&mut self.adc, &mut self.do_pin)
                 .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            #[cfg(not(feature = "qemu"))]
             Sensor::Od => Self::sample_adc_mv(&mut self.adc, &mut self.od_pin)
                 .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            #[cfg(not(feature = "qemu"))]
             Sensor::P => Self::sample_adc_mv(&mut self.adc, &mut self.p_pin)
                 .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            // QEMU harness: APB SARADC is not modelled, feed deterministic
+            // synthetic probe mV values through the real calibration/conversion
+            // path (T 14.0 C -> R2, pH 6.5 -> R4, DO 40% -> R7 on the default
+            // table; OD 0.3, P 1.0 stable).
+            #[cfg(feature = "qemu")]
+            Sensor::T => hardware::adc_mv_to_fixed(sensor, 140),
+            #[cfg(feature = "qemu")]
+            Sensor::Ph => hardware::adc_mv_to_fixed(sensor, 1532),
+            #[cfg(feature = "qemu")]
+            Sensor::Do => hardware::adc_mv_to_fixed(sensor, 1320),
+            #[cfg(feature = "qemu")]
+            Sensor::Od => hardware::adc_mv_to_fixed(sensor, 248),
+            #[cfg(feature = "qemu")]
+            Sensor::P => hardware::adc_mv_to_fixed(sensor, 330),
         }
     }
 
@@ -322,6 +362,7 @@ impl Board for EspBoard<'_> {
         self.timg0.wdt.feed();
     }
 
+    #[cfg_attr(feature = "wifi", allow(dead_code))]
     fn delay_ms(&mut self, ms: u32) {
         self.delay.delay_millis(ms);
     }
