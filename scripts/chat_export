@@ -1,0 +1,593 @@
+#!/usr/bin/env python3
+"""chat_export — archive complete OpenCode chats (lead + subagents), including
+all reasoning, tool calls and tool outputs, with UTC timestamps and model
+identity, into the gitignored nested repository `chats/`.
+
+Source: ~/.local/share/opencode/opencode.db (read-only) plus docs/AGENT_BUS.md
+and the legacy Claude transcript docs/CHATLOG.txt.
+
+Layout inside chats/:
+  README.md                         how the archive is generated/read
+  manifest.json                     exported_at + session/file/metadata manifest
+  index.md                          human-readable session index
+  sessions/<YYYY-MM-DD>/<slug>--<sid>.md    full readable transcript
+  sessions/<YYYY-MM-DD>/<slug>--<sid>.jsonl complete machine-readable events
+  bus/AGENT_BUS.md                  snapshot of the live agent bus
+  legacy/CHATLOG.txt                prior Claude transcript snapshot (if present)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT_DEFAULT = os.environ.get("OPENCODE_SESSION_ID", "")
+DB_DEFAULT = Path(os.path.expanduser("~/.local/share/opencode/opencode.db"))
+
+
+def utc(ms) -> str:
+    if not ms:
+        return "?"
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def utc_ms(ms) -> str:
+    if not ms:
+        return "?"
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def utc_date(ms) -> str:
+    if not ms:
+        return "unknown-date"
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).strftime("%Y-%m-%d")
+
+
+def slugify(s: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9]+", "-", s or "").strip("-").lower()
+    return (s[:60].strip("-") or "session")
+
+
+def bus_names(names_dir: Path):
+    out = {}
+    if names_dir.is_dir():
+        for p in names_dir.iterdir():
+            if p.is_file():
+                try:
+                    out[p.name] = p.read_text().strip()
+                except OSError:
+                    pass
+    return out
+
+
+def find_root(con, root: str) -> str:
+    if root:
+        row = con.execute("select id from session_v2 where id = ?", (root,)).fetchone()
+        if row:
+            return row[0]
+        raise SystemExit(f"chat_export: root session not found: {root}")
+    row = con.execute(
+        "select id from session_v2 where parent_id is null order by time_created desc limit 1"
+    ).fetchone()
+    if row:
+        return row[0]
+    raise SystemExit("chat_export: OPENCODE_SESSION_ID not set; pass --root SESSION_ID")
+
+
+def all_sessions(con, root: str, repo: Path):
+    """Root tree + any root session whose directory is inside the repo, plus descendants."""
+    roots = [root]
+    repo_s = str(repo.resolve())
+    for r in con.execute(
+        "select id, directory from session_v2 where parent_id is null order by time_created"
+    ):
+        d = (r["directory"] or "").rstrip("/")
+        if (d == repo_s or d.startswith(repo_s + "/")) and r["id"] not in roots:
+            roots.append(r["id"])
+    seen, out = set(), []
+    todo = list(roots)
+    while todo:
+        sid = todo.pop(0)
+        if sid in seen:
+            continue
+        seen.add(sid)
+        row = con.execute("select * from session_v2 where id=?", (sid,)).fetchone()
+        if not row:
+            continue
+        out.append(row)
+        for ch in con.execute(
+            "select id from session_v2 where parent_id=? order by time_created", (sid,)
+        ):
+            todo.append(ch[0])
+    out.sort(key=lambda r: (r["time_created"] or 0, r["id"]))
+    return out
+
+
+def fence(text: str, lang: str = "") -> str:
+    runs = re.findall(r"`+", text or "")
+    n = max([len(x) for x in runs] + [2]) + 1
+    n = max(n, 3)
+    f = "`" * n
+    body = text if text is not None else ""
+    if body == "":
+        return f + lang + "\n" + f
+    return f + lang + "\n" + body.rstrip("\n") + "\n" + f
+
+
+def model_str(model) -> str:
+    if not model:
+        return ""
+    if isinstance(model, str):
+        try:
+            model = json.loads(model)
+        except Exception:
+            return model
+    mid = model.get("id", "")
+    prov = model.get("providerID", "")
+    var = model.get("variant", "")
+    s = mid
+    if prov and prov not in mid:
+        s += f" ({prov})" if s else prov
+    elif prov:
+        s += f" ({prov})"
+    if var:
+        s += f" [variant {var}]"
+    return s or "unknown-model"
+
+
+def tool_output(state: dict) -> str:
+    if state.get("status") == "error":
+        err = state.get("error")
+        if isinstance(err, str):
+            return err
+        return json.dumps(err, ensure_ascii=False, indent=2)
+    c = state.get("content")
+    if isinstance(c, list):
+        texts = []
+        for item in c:
+            if isinstance(item, dict):
+                if item.get("type") == "text":
+                    texts.append(item.get("text") or "")
+                else:
+                    texts.append(json.dumps(item, ensure_ascii=False, indent=2))
+            else:
+                texts.append(str(item))
+        return "\n".join(texts)
+    if isinstance(c, str):
+        return c
+    if c is not None:
+        return json.dumps(c, ensure_ascii=False, indent=2)
+    return ""
+
+
+def session_events(con, row, names):
+    sid = row["id"]
+    events = []
+    msgs = con.execute(
+        "select id,type,seq,time_created,time_updated,data from session_message "
+        "where session_id=? order by seq",
+        (sid,),
+    ).fetchall()
+    for m in msgs:
+        typ = m["type"]
+        data = json.loads(m["data"])
+        tms = (data.get("time") or {}).get("completed") or (data.get("time") or {}).get("created") or m["time_created"]
+        if typ == "user":
+            text = (data.get("text") or "").strip()
+            if not text:
+                continue
+            events.append(
+                {
+                    "kind": "user",
+                    "role": "user",
+                    "time": utc_ms(tms),
+                    "time_ms": tms,
+                    "text": text,
+                    "files": data.get("files") or [],
+                    "agents": data.get("agents") or [],
+                }
+            )
+        elif typ == "compaction":
+            summary = (data.get("summary") or "").strip()
+            if summary:
+                events.append(
+                    {
+                        "kind": "compaction",
+                        "role": "system",
+                        "time": utc_ms(tms),
+                        "time_ms": tms,
+                        "model": model_str(data.get("model")),
+                        "text": summary,
+                        "reason": data.get("reason", ""),
+                        "tokens": data.get("tokens"),
+                        "cost": data.get("cost"),
+                    }
+                )
+        elif typ == "assistant":
+            mind = data.get("model") or {}
+            ev = {
+                "kind": "assistant",
+                "role": "assistant",
+                "message_id": m["id"],
+                "time": utc_ms(tms),
+                "time_ms": tms,
+                "created": utc_ms((data.get("time") or {}).get("created") or m["time_created"]),
+                "first_token": utc_ms((data.get("time") or {}).get("firstToken")),
+                "agent": data.get("agent", ""),
+                "model": model_str(mind),
+                "model_raw": mind,
+                "finish": data.get("finish", ""),
+                "tokens": data.get("tokens"),
+                "cost": data.get("cost"),
+                "parts": [],
+            }
+            parts = con.execute(
+                "select ordinal,type,call_id,time_created,time_updated,data "
+                "from session_part where message_id=? order by ordinal",
+                (m["id"],),
+            ).fetchall()
+            for p in parts:
+                pd = json.loads(p["data"])
+                ptype = p["type"]
+                pt = (pd.get("time") or {}).get("created") or p["time_created"]
+                pe = (pd.get("time") or {}).get("completed") or p["time_updated"] or pt
+                if ptype == "reasoning":
+                    text = (pd.get("text") or "").strip()
+                    if not text:
+                        continue
+                    ev["parts"].append(
+                        {
+                            "type": "reasoning",
+                            "ordinal": p["ordinal"],
+                            "time": utc_ms(pt),
+                            "completed": utc_ms(pe),
+                            "text": text,
+                        }
+                    )
+                elif ptype == "text":
+                    text = (pd.get("text") or "").strip()
+                    if not text:
+                        continue
+                    ev["parts"].append(
+                        {
+                            "type": "text",
+                            "ordinal": p["ordinal"],
+                            "time": utc_ms(pt),
+                            "completed": utc_ms(pe),
+                            "text": text,
+                        }
+                    )
+                elif ptype == "tool":
+                    state = pd.get("state") or {}
+                    tt = pd.get("time") or {}
+                    ev["parts"].append(
+                        {
+                            "type": "tool",
+                            "ordinal": p["ordinal"],
+                            "call_id": pd.get("id") or p["call_id"] or "",
+                            "name": pd.get("name") or "",
+                            "status": state.get("status", ""),
+                            "time": utc_ms(tt.get("created") or pt),
+                            "ran": utc_ms(tt.get("ran")),
+                            "completed": utc_ms(tt.get("completed") or pe),
+                            "input": state.get("input"),
+                            "output": tool_output(state),
+                            "metadata": state.get("metadata"),
+                        }
+                    )
+                else:
+                    ev["parts"].append(
+                        {
+                            "type": ptype,
+                            "ordinal": p["ordinal"],
+                            "time": utc_ms(pt),
+                            "completed": utc_ms(pe),
+                            "data": pd,
+                        }
+                    )
+            events.append(ev)
+    return events
+
+
+def render_session(row, events, name):
+    lines = []
+    model0 = model_str(row["model"])
+    lines.append(f"# {row['title'] or row['id']}")
+    lines.append("")
+    lines.append(f"- session: `{row['id']}`")
+    lines.append(f"- name: `{name}`")
+    if row["parent_id"]:
+        lines.append(f"- parent: `{row['parent_id']}`")
+    else:
+        lines.append("- parent: _(root session)_")
+    lines.append(f"- agent: `{row['agent'] or ''}`")
+    lines.append(f"- model: `{model0}`")
+    lines.append(f"- directory: `{row['directory'] or ''}`")
+    lines.append(f"- created: {utc(row['time_created'])} · updated: {utc(row['time_updated'])}")
+    if row["cost"] is not None:
+        lines.append(
+            f"- totals: cost `{row['cost']}` · tokens in `{row['tokens_input']}` "
+            f"out `{row['tokens_output']}` reasoning `{row['tokens_reasoning']}` "
+            f"cache read `{row['tokens_cache_read']}` write `{row['tokens_cache_write']}`"
+        )
+    lines.append("")
+    for ev in events:
+        k = ev["kind"]
+        if k == "user":
+            lines.append("---")
+            lines.append("")
+            lines.append(f"## USER · {ev['time']} · James")
+            lines.append("")
+            lines.append(fence(ev["text"]))
+            lines.append("")
+        elif k == "compaction":
+            lines.append("---")
+            lines.append("")
+            lines.append(
+                f"## COMPACTION SUMMARY · {ev['time']} · model `{ev.get('model','')}` "
+                f"· reason `{ev.get('reason','')}`"
+            )
+            lines.append("")
+            lines.append(fence(ev["text"]))
+            lines.append("")
+        elif k == "assistant":
+            lines.append("---")
+            lines.append("")
+            lines.append(
+                f"## ASSISTANT · {ev['time']} · model `{ev['model']}` "
+                f"· agent `{ev['agent']}`"
+                + (f" · finish `{ev['finish']}`" if ev.get("finish") else "")
+            )
+            if ev.get("tokens"):
+                t = ev["tokens"]
+                lines.append(
+                    f"<!-- tokens: in={t.get('input')} out={t.get('output')} "
+                    f"reasoning={t.get('reasoning')} cache={t.get('cache')} cost={ev.get('cost')} -->"
+                )
+            lines.append("")
+            for p in ev["parts"]:
+                pt = p["type"]
+                if pt == "reasoning":
+                    lines.append(f"### Reasoning · {p['time']} → {p['completed']}")
+                    lines.append("")
+                    lines.append(fence(p["text"]))
+                    lines.append("")
+                elif pt == "text":
+                    lines.append(f"### Output · {p['time']} → {p['completed']}")
+                    lines.append("")
+                    lines.append(fence(p["text"]))
+                    lines.append("")
+                elif pt == "tool":
+                    lines.append(
+                        f"### Tool `{p['name']}` · {p['time']} → {p['completed']} "
+                        f"· status `{p['status']}` · call `{p['call_id']}`"
+                    )
+                    lines.append("")
+                    lines.append("**Input**")
+                    lines.append("")
+                    lines.append(fence(json.dumps(p["input"], ensure_ascii=False, indent=2), "json"))
+                    lines.append("")
+                    lines.append("**Output**")
+                    lines.append("")
+                    lines.append(fence(p["output"]))
+                    lines.append("")
+                    if p.get("metadata"):
+                        lines.append("**Metadata**")
+                        lines.append("")
+                        lines.append(fence(json.dumps(p["metadata"], ensure_ascii=False, indent=2), "json"))
+                        lines.append("")
+                else:
+                    lines.append(f"### Part `{pt}` · {p['time']}")
+                    lines.append("")
+                    lines.append(fence(json.dumps(p.get("data"), ensure_ascii=False, indent=2), "json"))
+                    lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default=ROOT_DEFAULT, help="lead session id (default $OPENCODE_SESSION_ID)")
+    ap.add_argument("--db", default=str(DB_DEFAULT))
+    ap.add_argument("--repo", default=".")
+    ap.add_argument("--out", default="chats", help="nested archive repo dir (relative to repo root)")
+    ap.add_argument("--commit", action="store_true", help="signed-commit changes inside the nested repo (requires key touch)")
+    args = ap.parse_args()
+
+    repo = Path(args.repo).resolve()
+    out = (repo / args.out) if not Path(args.out).is_absolute() else Path(args.out)
+    db = Path(args.db)
+    if not db.exists():
+        raise SystemExit(f"chat_export: OpenCode DB not found: {db}")
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    root = find_root(con, args.root)
+    names = bus_names(repo / ".git" / "qslocks" / "agents")
+    rows = all_sessions(con, root, repo)
+
+    sessions_dir = out / "sessions"
+    if sessions_dir.exists():
+        shutil.rmtree(sessions_dir)
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    manifest = {
+        "exported_at": stamp,
+        "root_session": root,
+        "source_db": str(db),
+        "sessions": [],
+    }
+    index_lines = [
+        "# Q-SLIMS chat archive — session index",
+        "",
+        f"Exported: `{stamp}` · root session: `{root}` · sessions: {len(rows)}",
+        "",
+        "Full transcripts include every user message, assistant response, reasoning block,",
+        "tool call input, tool output, timestamp (UTC) and model identity.",
+        "",
+        "| Date (UTC) | Started | Name / title | Session | Parent | Model | Msgs | Reasoning | Tools | Files |",
+        "|---|---|---|---|---|---|---:|---:|---:|---|",
+    ]
+
+    total_counts = {"user": 0, "assistant": 0, "reasoning": 0, "text": 0, "tool": 0, "compaction": 0}
+    for row in rows:
+        sid = row["id"]
+        name = names.get(sid) or row["title"] or sid
+        events = session_events(con, row, names)
+        date = utc_date(row["time_created"])
+        d = sessions_dir / date
+        d.mkdir(parents=True, exist_ok=True)
+        base = f"{slugify(name)}--{sid}"
+        md_path = d / (base + ".md")
+        jsonl_path = d / (base + ".jsonl")
+        md_path.write_text(render_session(row, events, name))
+        with jsonl_path.open("w") as fh:
+            fh.write(
+                json.dumps(
+                    {
+                        "type": "session",
+                        "id": sid,
+                        "title": row["title"],
+                        "name": name,
+                        "parent_id": row["parent_id"],
+                        "agent": row["agent"],
+                        "model": model_str(row["model"]),
+                        "model_raw": json.loads(row["model"]) if row["model"] else None,
+                        "directory": row["directory"],
+                        "time_created": utc_ms(row["time_created"]),
+                        "time_updated": utc_ms(row["time_updated"]),
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n"
+            )
+            for ev in events:
+                fh.write(json.dumps({"type": "event", **ev}, ensure_ascii=False) + "\n")
+        counts = {"user": 0, "assistant": 0, "reasoning": 0, "text": 0, "tool": 0, "compaction": 0}
+        for ev in events:
+            if ev["kind"] in counts:
+                counts[ev["kind"]] += 1
+            if ev["kind"] == "assistant":
+                for p in ev["parts"]:
+                    if p["type"] in counts:
+                        counts[p["type"]] += 1
+        for k in total_counts:
+            total_counts[k] += counts[k]
+        rel_md = md_path.relative_to(out).as_posix()
+        rel_jsonl = jsonl_path.relative_to(out).as_posix()
+        manifest["sessions"].append(
+            {
+                "id": sid,
+                "name": name,
+                "title": row["title"],
+                "parent_id": row["parent_id"],
+                "agent": row["agent"],
+                "model": model_str(row["model"]),
+                "model_raw": json.loads(row["model"]) if row["model"] else None,
+                "directory": row["directory"],
+                "time_created": utc(row["time_created"]),
+                "time_updated": utc(row["time_updated"]),
+                "counts": counts,
+                "markdown": rel_md,
+                "jsonl": rel_jsonl,
+                "sha256": {
+                    "markdown": hashlib.sha256(md_path.read_bytes()).hexdigest(),
+                    "jsonl": hashlib.sha256(jsonl_path.read_bytes()).hexdigest(),
+                },
+            }
+        )
+        index_lines.append(
+            f"| {date} | {utc(row['time_created'])} | `{name}` | `{sid}` | "
+            f"`{row['parent_id'] or '—'}` | `{model_str(row['model'])}` | "
+            f"{counts['user']} / {counts['assistant']} | {counts['reasoning']} | "
+            f"{counts['tool']} | [{md_path.name}]({rel_md}) · [jsonl]({rel_jsonl}) |"
+        )
+
+    # snapshots of repo-tracked chat records
+    (out / "bus").mkdir(exist_ok=True)
+    for src, dst in [
+        (repo / "docs" / "AGENT_BUS.md", out / "bus" / "AGENT_BUS.md"),
+        (repo / "docs" / "CHATLOG.txt", out / "legacy" / "CHATLOG.txt"),
+        (repo / "docs" / "CHAT-2026-12-20-deepseek.md", out / "legacy" / "CHAT-2026-12-20-deepseek.md"),
+    ]:
+        if src.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+
+    index_lines += [
+        "",
+        f"Totals: user `{total_counts['user']}` · assistant `{total_counts['assistant']}` "
+        f"· reasoning blocks `{total_counts['reasoning']}` · text blocks `{total_counts['text']}` "
+        f"· tool calls `{total_counts['tool']}` · compactions `{total_counts['compaction']}`",
+        "",
+        "Snapshots: [`bus/AGENT_BUS.md`](bus/AGENT_BUS.md) · "
+        "[`legacy/CHATLOG.txt`](legacy/CHATLOG.txt) · "
+        "[`legacy/CHAT-2026-12-20-deepseek.md`](legacy/CHAT-2026-12-20-deepseek.md)",
+        "",
+    ]
+    (out / "index.md").write_text("\n".join(index_lines))
+    (out / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+    readme = f"""# Q-SLIMS — complete chat archive (private, gitignored by parent repo)
+
+This is a **nested git repository** inside the main Q-SLIMS repo (`../`), listed in
+the parent `.gitignore` so the archive is private and never pushed with the code.
+
+Generated by `scripts/chat_export` (parent repo) from OpenCode's session database
+(`~/.local/share/opencode/opencode.db`, read-only) plus `docs/AGENT_BUS.md`.
+
+- Exported: `{stamp}`
+- Lead/root session: `{root}`
+- Sessions archived: {len(rows)} (lead + all descendants + project-directory sessions)
+- Totals: {total_counts['user']} user · {total_counts['assistant']} assistant messages ·
+  {total_counts['reasoning']} reasoning blocks · {total_counts['tool']} tool calls/outputs
+
+## Contents
+
+- `index.md` — chronological session table with model, counts and links
+- `manifest.json` — metadata, counts and SHA-256 hashes for every file
+- `sessions/YYYY-MM-DD/<name>--<session-id>.md` — full human transcript:
+  user prompts, assistant output, **reasoning**, every tool call input and
+  tool output/error, all UTC-timestamped and tagged with model id/provider/variant
+- `sessions/YYYY-MM-DD/<name>--<session-id>.jsonl` — complete normalized events
+  (one JSON object per line, full fidelity)
+- `bus/AGENT_BUS.md` — live inter-agent bus snapshot
+- `legacy/CHATLOG.txt`, `legacy/CHAT-2026-12-20-deepseek.md` — prior tracked logs
+
+Regenerate:
+
+```sh
+scripts/chat_export            # exports current $OPENCODE_SESSION_ID tree
+scripts/ai_log                 # tracked subagent log; also calls chat_export
+```
+"""
+    (out / "README.md").write_text(readme)
+
+    # ensure nested repo exists and commit all archive data
+    gitdir = out / ".git"
+    if not gitdir.exists():
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=out, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=out, check=True)
+    if args.commit:
+        status = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=out, capture_output=True, text=True, check=True
+        ).stdout
+        if status.strip():
+            r = subprocess.run(["git", "commit", "-S", "-q", "-m", f"Chat archive export {stamp}"], cwd=out)
+            if r.returncode != 0:
+                raise SystemExit("chat_export: signed commit failed (touch key and commit manually)")
+    print(
+        f"chat_export: {len(rows)} session(s) · {total_counts['user']} user / "
+        f"{total_counts['assistant']} assistant · {total_counts['reasoning']} reasoning · "
+        f"{total_counts['tool']} tools · updated {out}"
+    )
+
+
+if __name__ == "__main__":
+    main()

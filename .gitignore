@@ -6,3 +6,4 @@ firmware/target/
 haystack-*/
 *.env
 .env.*
+chats/

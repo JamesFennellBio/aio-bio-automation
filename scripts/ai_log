@@ -244,6 +244,20 @@ def main():
         f"ai_log: root {root} · {len(workers)} worker session(s) · "
         f"{total_in} in / {total_out} out · updated {out}"
     )
+    # keep the private, gitignored full archive (lead + workers + reasoning/tools) current
+    exporter = repo / "scripts" / "chat_export"
+    if exporter.exists():
+        import subprocess
+
+        r = subprocess.run(
+            [str(exporter), "--root", root, "--db", str(db), "--repo", str(repo)],
+            capture_output=True,
+            text=True,
+        )
+        if r.stdout.strip():
+            print(r.stdout.strip())
+        if r.returncode != 0:
+            print(f"ai_log: chat_export failed: {r.stderr.strip()}", file=sys.stderr)
 
 
 if __name__ == "__main__":
