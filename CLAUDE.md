@@ -128,9 +128,37 @@ Done (multi-agent, 4 sessions via `scripts/bus` / `docs/AGENTS.md`):
 - **Tests:** `go vet`, `go test ./...`, `-tags lite`, race on canon/transport/ledger/server,
   `cargo test` in firmware/qrul (12 passed) and ESP release builds all green. No `unsafe`
   blocks in any Q-SLIMS source (firmware crates `#![forbid(unsafe_code)]`).
-Still open: FIDO2 passkeys (cgo build tag), real opnode prompted unlock (dev keyfile still in
-mock), haystack recovery UI (CLI exists), hardware sensors/flashing, admin beyond rules, h2
-HTTP side, Windows flock, MOCKUPS refresh, ledger entry batching.
+Round 2 (all 7 concurrent workers complete; see docs/AGENTS.md):
+- **opkeys**: `internal/opkeys` vault-backed `.opnode-keys` (sciSeed+opSeed), hidden termios
+  unlock (password/diceware/keyfile), real default `qslims-mock` path + explicit `-dev`
+  (Makefile/.air.toml pass `-dev`); `mock.Config.NoDevVault` gates dev vault probe; real
+  PK_SCI/operator signers seal ledger (+PK_EON when manifest); tests.
+- **haystack recovery**: TUI `:haystack recover [DIR [NEEDLE [PIN]]]` / `r` on HAYSTACK tab —
+  6-step flow, oracle-first, async `RecoverContext` progress/cancel, reveal-once, explicit
+  0600 O_EXCL out file, ledger fingerprint only (never needle/PIN/secret), RAM wipe; vault
+  `AddHaystackSlot`/`UnlockHaystack` + `:haystack link`/`:slot add haystack`; F9 now mode
+  cycle, tabs F1–F8 + Settings `9` (header labels fixed).
+- **hardware/link**: ESP32-C6/C3 LEDC PWM actuators (GPIO5/6/7/10), ADC1 calibrated sensors
+  (GPIO0–4), C6 PCNT tach GPIO18 (C3 RPM unavailable), SAFE_STATE forces all 0%; new no_std
+  `firmware/node` crate: exact sealed UDP 512-B frame + replay window, BLAKE3 KDF, NodeLink
+  heartbeat/ack/chaff state machine, wire frame + TableStore signed-table verify hook,
+  Go golden vectors; `LinkTransport`/TableVerifier hooks + NullTransport today (Wi-Fi/PQ TLS
+  not linked; no espflash/board so not flashed; linear calibration defaults).
+- **admin/eon**: signed `MAdminReq`/`MAdmin` bound to session+nonce; `Config.Admin` enrolled
+  node name; ops nodes/revoke/reload; `Link.Admin*`; `-admin` flag; real `Eon` from manifest
+  + per-session `Epoch` in Welcome enforced post-handshake; PK_SCI server ledger decrypt e2e.
+- **FIDO2**: `internal/fido2` direct cgo libfido2 behind `fido2 && cgo` (list/create
+  hmac-secret/derive), stub default; vault `AddFIDO2Slot`/`UnlockFIDO2` + `vault.fido2.json`;
+  CLI `qslims-fido2`; tests both tags; attached YubiKey enumerated (make/derive touch not
+  executed). No new Go modules; system libfido2 1.17.0.
+- **h2**: proxy ALPN `qslims/1,h2,http/1.1`, stdlib HTTP1+HTTP2 protocols; tests.
+- **polish**: Windows flock (`flock_windows.go`), `Ledger.AppendBatch` + tests, lite build
+  audit (all cmds OK), MOCKUPS regenerated (13 screens, corrected F-key legend), dev
+  leftovers reported (not deleted; `go/tmp` user data untouched).
+Still open: ESP Wi-Fi/PQ TLS remote link + signature verifier on device, physical flashing/
+bench calibration, FIDO2 vault UI wiring (internal/vault methods + CLI exist), UI action
+coalescing for byte-level ledger batching, dev leftovers cleanup (`go/tmp/*`), h2 upstream
+optional, admin deeper ops.
 
 Previous day-3 detail:
 Done:

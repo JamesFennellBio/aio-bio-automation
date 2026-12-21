@@ -20,9 +20,11 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"qslims/internal/crypto/hybrid"
 	"qslims/internal/eon"
 	"qslims/internal/ledger"
 	"qslims/internal/mock"
+	"qslims/internal/opkeys"
 	"qslims/internal/ring"
 	"qslims/internal/tty"
 	"qslims/internal/ui"
@@ -38,18 +40,32 @@ func main() {
 	salvage := flag.Bool("salvage", false, "the ledger is corrupt mid-file: keep every entry before the damage, save the rest aside, then exit")
 	ringCap := flag.Int64("ring-cap", ring.DefaultCapacity, "blind PK_EON log ring capacity in bytes (0 disables)")
 	ringSeg := flag.Int64("ring-seg", ring.DefaultSegmentSize, "ring segment size in bytes")
+	dev := flag.Bool("dev", false, "DEV ONLY: insecure dev keyfile + cleartext dev keys (hot reload/tests)")
+	keyfile := flag.String("keyfile", "", "keyfile path for a vault keyfile keyslot (default: prompt)")
 	flag.Parse()
 	if *salvage {
-		if err := salvageLedger(*state, *data); err != nil {
+		if err := salvageLedger(*state, *data, *dev, *keyfile); err != nil {
 			fmt.Fprintln(os.Stderr, "qslims-mock:", err)
 			os.Exit(1)
 		}
 		return
 	}
-	if err := run(*lite, *state, *data, *manifest, *join, *nodeKey, *ringCap, *ringSeg); err != nil {
+	if err := run(*lite, *state, *data, *manifest, *join, *nodeKey, *ringCap, *ringSeg, *dev, *keyfile); err != nil {
 		fmt.Fprintln(os.Stderr, "qslims-mock:", err)
 		os.Exit(1)
 	}
+}
+
+func loadKeys(dev bool, data, keyfile string) (*mock.DevKeys, *opkeys.Session, error) {
+	if dev {
+		k, err := mock.LoadOrCreateDevKeys(filepath.Join(data, "ledger"))
+		return k, nil, err
+	}
+	s, err := opkeys.Ensure(opkeys.Options{Dir: data, Keyfile: keyfile})
+	if err != nil {
+		return nil, nil, err
+	}
+	return &mock.DevKeys{Sci: s.Keys.Sci, Signer: s.Keys.Signer, SignerPQ: s.Keys.SignerPQ}, s, nil
 }
 
 // NewestManifest: the highest-numbered manifest in dir. a bad one is an error, never skipped.
@@ -63,17 +79,24 @@ func dataDir(state, data string) string {
 	return ""
 }
 
-func salvageLedger(state, data string) error {
+func salvageLedger(state, data string, dev bool, keyfile string) error {
 	data = dataDir(state, data)
 	if data == "" {
 		return fmt.Errorf("-salvage needs -data DIR (or -state)")
 	}
 	dir := filepath.Join(data, "ledger")
-	keys, err := mock.LoadOrCreateDevKeys(dir)
+	keys, sess, err := loadKeys(dev, data, keyfile)
 	if err != nil {
 		return err
 	}
-	l, err := ledger.Salvage(dir, keys.Sci.Public(), keys.Eon.Public())
+	if sess != nil {
+		defer sess.Close()
+	}
+	recips := []*hybrid.PublicKey{keys.Sci.Public()}
+	if keys.Eon != nil {
+		recips = append(recips, keys.Eon.Public())
+	}
+	l, err := ledger.Salvage(dir, recips...)
 	if err != nil {
 		return err
 	}
@@ -87,7 +110,7 @@ func salvageLedger(state, data string) error {
 	return nil
 }
 
-func run(lite bool, state, data, manPath, join, nodeKey string, ringCap, ringSeg int64) error {
+func run(lite bool, state, data, manPath, join, nodeKey string, ringCap, ringSeg int64, dev bool, keyfile string) error {
 	data = dataDir(state, data)
 	switch {
 	case data != "":
@@ -100,9 +123,12 @@ func run(lite bool, state, data, manPath, join, nodeKey string, ringCap, ringSeg
 		data = d
 	}
 	ledgerDir := filepath.Join(data, "ledger")
-	keys, err := mock.LoadOrCreateDevKeys(ledgerDir)
+	keys, sess, err := loadKeys(dev, data, keyfile)
 	if err != nil {
 		return err
+	}
+	if sess != nil {
+		defer sess.Close()
 	}
 	var man *eon.Manifest
 	if manPath != "" {
@@ -114,15 +140,19 @@ func run(lite bool, state, data, manPath, join, nodeKey string, ringCap, ringSeg
 	if err != nil {
 		return err
 	}
-	// every entry is sealed to the scientist AND the eon. with a real ceremony
-	// that's the Altar's PK_EON (recoverable only from k runes); otherwise a dev key.
-	eonPK := keys.Eon.Public()
+	// every entry is sealed to the scientist (and the Altar's PK_EON when a
+	// ceremony manifest is present; -dev falls back to the dev eon key).
+	recips := []*hybrid.PublicKey{keys.Sci.Public()}
 	if man != nil {
-		if eonPK, err = man.PK(); err != nil {
+		eonPK, err := man.PK()
+		if err != nil {
 			return err
 		}
+		recips = append(recips, eonPK)
+	} else if keys.Eon != nil {
+		recips = append(recips, keys.Eon.Public())
 	}
-	l, err := ledger.Open(ledgerDir, keys.Sci.Public(), eonPK)
+	l, err := ledger.Open(ledgerDir, recips...)
 	if err != nil {
 		return fmt.Errorf("ledger %s: %w", ledgerDir, err)
 	}
@@ -158,7 +188,10 @@ func run(lite bool, state, data, manPath, join, nodeKey string, ringCap, ringSeg
 	opts, cleanup := tty.Options(true)
 	defer cleanup()
 	sim := mock.New(mock.Config{L: l, Reader: keys.Sci, Signer: keys.Signer, SignerPQ: keys.SignerPQ,
-		Dir: data, Manifest: man, ManPath: manPath, Ring: rg})
+		Dir: data, Manifest: man, ManPath: manPath, Ring: rg, NoDevVault: sess != nil})
+	if sess != nil {
+		sim.Unlocked(sess.Vault, sess.Slot)
+	}
 	if join == "" {
 		join, nodeKey = mock.FindLink(data)
 	} else if nodeKey == "" {

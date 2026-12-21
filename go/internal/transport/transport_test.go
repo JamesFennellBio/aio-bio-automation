@@ -8,6 +8,7 @@ import (
 	"net"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,6 +32,8 @@ type rig struct {
 	srv      *sig.Signer
 	enrolled map[string]sig.PublicKey
 	params   []byte
+	eon      uint32
+	epoch    uint64
 	result   chan error
 	sess     chan *Session
 }
@@ -51,7 +54,7 @@ func newRig(t *testing.T, algo pki.Algo) *rig {
 	}
 	t.Cleanup(func() { ln.Close() })
 	r := &rig{ln: ln, caPEM: caPEM, srv: signer(t, true), enrolled: map[string]sig.PublicKey{},
-		params: []byte("udp=9000"), result: make(chan error, 8), sess: make(chan *Session, 8)}
+		params: []byte("udp=9000"), eon: 4, epoch: 9, result: make(chan error, 8), sess: make(chan *Session, 8)}
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -78,7 +81,7 @@ func newRig(t *testing.T, algo pki.Algo) *rig {
 						return sig.PublicKey{}, ErrNotEnrolled
 					}
 					return k, nil
-				}, false, r.params)
+				}, false, r.params, r.eon, r.epoch)
 				r.result <- err
 				if s != nil {
 					r.sess <- s
@@ -132,6 +135,9 @@ func TestHandshake(t *testing.T) {
 		}
 		if cs.ID != ss.ID || ss.Peer != "opnode-1" || !bytes.Equal(cs.Params, r.params) {
 			t.Fatal("sessions disagree")
+		}
+		if cs.Eon != 4 || cs.Epoch != 9 || ss.Eon != cs.Eon || ss.Epoch != cs.Epoch {
+			t.Fatalf("session eon/epoch disagree: client %d/%d server %d/%d", cs.Eon, cs.Epoch, ss.Eon, ss.Epoch)
 		}
 		// both ends derived the same UDP keys, each in its own direction
 		cu, _ := cs.UDP(true)
@@ -232,6 +238,143 @@ func TestWirePacket(t *testing.T) {
 			t.Fatalf("truncated to %d accepted", n)
 		}
 	}
+}
+
+type tapConn struct {
+	net.Conn
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (c *tapConn) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	c.buf.Write(p)
+	c.mu.Unlock()
+	return c.Conn.Write(p)
+}
+
+func (c *tapConn) frames(t *testing.T) []Packet {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := bytes.NewReader(c.buf.Bytes())
+	var ps []Packet
+	for r.Len() > 0 {
+		p, err := ReadPacket(r)
+		if err != nil {
+			t.Fatal("tap frame:", err)
+		}
+		ps = append(ps, p)
+	}
+	return ps
+}
+
+func TestHandshakeMeta(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	ct, st := &tapConn{Conn: c1}, &tapConn{Conn: c2}
+	node, srv := signer(t, true), signer(t, true)
+	errs := make(chan error, 1)
+	var ss *Session
+	go func() {
+		s, err := Server(st, []byte("exporter"), srv, func(n string) (sig.PublicKey, error) {
+			if n != "opnode-1" {
+				return sig.PublicKey{}, ErrNotEnrolled
+			}
+			return node.Public(), nil
+		}, false, []byte("params"), 7, 23)
+		ss = s
+		errs <- err
+	}()
+	cs, err := Client(ct, []byte("exporter"), node, "opnode-1", srv.Public(), false)
+	if err != nil {
+		t.Fatal("client:", err)
+	}
+	if err := <-errs; err != nil {
+		t.Fatal("server:", err)
+	}
+	if ss == nil || cs.Eon != 7 || cs.Epoch != 23 || ss.Eon != 7 || ss.Epoch != 23 {
+		t.Fatalf("session metadata: client %d/%d server %+v", cs.Eon, cs.Epoch, ss)
+	}
+	// all handshake frames carry eon=0 + WireEpoch; Welcome announces the real pair.
+	for _, tc := range []struct {
+		name string
+		ts   []Packet
+		typs []MsgType
+	}{
+		{"client", ct.frames(t), []MsgType{MClientHello, MClientAuth}},
+		{"server", st.frames(t), []MsgType{MServerHello, MWelcome}},
+	} {
+		if len(tc.ts) != len(tc.typs) {
+			t.Fatalf("%s: %d frames, want %d", tc.name, len(tc.ts), len(tc.typs))
+		}
+		for i, p := range tc.ts {
+			if p.Type != tc.typs[i] || p.Eon != 0 || p.Epoch != WireEpoch {
+				t.Fatalf("%s frame %d: type %d eon %d epoch %d", tc.name, i, p.Type, p.Eon, p.Epoch)
+			}
+		}
+	}
+}
+
+func TestAdminFrames(t *testing.T) {
+	node, srv := signer(t, true), signer(t, true)
+	sid := [8]byte{1, 2, 3}
+	msg := AdminReqMsg(sid, 11, AdminRevoke, "opnode-2")
+	sg, err := node.Sign(PurposeAdmin, msg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := EncodeAdminReq(sid, 11, AdminRevoke, "opnode-2", sg)
+	gsid, nonce, op, arg, gsg, err := DecodeAdminReq(raw)
+	if err != nil || gsid != sid || nonce != 11 || op != AdminRevoke || arg != "opnode-2" {
+		t.Fatalf("decode: %v %x %d %q %q", err, gsid, nonce, op, arg)
+	}
+	if err := sig.Verify(node.Public(), PurposeAdmin, AdminReqMsg(gsid, nonce, op, arg), gsg, true); err != nil {
+		t.Fatal("request signature:", err)
+	}
+	// tampered arg no longer verifies with the same signature
+	bad := DecodeAdminReqMust(t, EncodeAdminReq(sid, 11, AdminRevoke, "opnode-1", sg))
+	if err := sig.Verify(node.Public(), PurposeAdmin, AdminReqMsg(bad.sid, bad.nonce, bad.op, bad.arg), bad.sg, true); err == nil {
+		t.Fatal("tampered admin request verified")
+	}
+	// response is signed too
+	rbody := []byte(`{"revoked":"opnode-2"}`)
+	rmsg := AdminRespMsg(sid, 11, true, "", rbody)
+	rsg, err := srv.Sign(PurposeAdminResp, rmsg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renc := EncodeAdminResp(sid, 11, true, "", rbody, rsg)
+	rsid, rnonce, ok, errMsg, body, gsg, err := DecodeAdminResp(renc)
+	if err != nil || rsid != sid || rnonce != 11 || !ok || errMsg != "" || !bytes.Equal(body, rbody) {
+		t.Fatalf("decode response: %v", err)
+	}
+	if err := sig.Verify(srv.Public(), PurposeAdminResp, AdminRespMsg(rsid, rnonce, ok, errMsg, body), gsg, true); err != nil {
+		t.Fatal("response signature:", err)
+	}
+	// malformed frames refused
+	if _, _, _, _, _, err := DecodeAdminReq([]byte("x")); err == nil {
+		t.Fatal("short admin request accepted")
+	}
+	if _, _, _, _, _, _, err := DecodeAdminResp([]byte("x")); err == nil {
+		t.Fatal("short admin response accepted")
+	}
+}
+
+type decodedReq struct {
+	sid     [8]byte
+	nonce   uint64
+	op, arg string
+	sg      []byte
+}
+
+func DecodeAdminReqMust(t *testing.T, b []byte) decodedReq {
+	t.Helper()
+	sid, nonce, op, arg, sg, err := DecodeAdminReq(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return decodedReq{sid, nonce, op, arg, sg}
 }
 
 func TestUDP(t *testing.T) {

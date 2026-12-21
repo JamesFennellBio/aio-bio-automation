@@ -158,6 +158,7 @@ type Config struct {
 	Manifest         *eon.Manifest
 	ManPath          string
 	Ring             *ring.Ring
+	NoDevVault       bool // real opnode: caller attaches its own unlocked vault
 }
 
 func newMetric(key, name, unit string, lo, hi, target, noise float64) *Metric {
@@ -210,7 +211,9 @@ func New(c Config) *Sim {
 	s.dataDir = c.Dir
 	if c.Dir != "" {
 		s.openRules(filepath.Join(c.Dir, "rules.txt"))
-		s.openVault(c.Dir)
+		if !c.NoDevVault {
+			s.openVault(c.Dir)
+		}
 	}
 	return s
 }

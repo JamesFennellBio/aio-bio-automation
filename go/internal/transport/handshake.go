@@ -5,7 +5,10 @@ package transport
 //	C → S  ClientHello  v=1 ‖ name ‖ client sig pub ‖ nonce_c
 //	S → C  ServerHello  nonce_s ‖ ephemeral hybrid KEM pub ‖ server sig pub ‖ sig_S(th1)
 //	C → S  ClientAuth   KEM ct ‖ sig_C(th2)
-//	S → C  Welcome      session id ‖ confirm MAC ‖ params
+//	S → C  Welcome      session id ‖ confirm MAC ‖ params ‖ eon# u32 ‖ epoch# u64
+//
+// handshake frames carry eon=0/epoch=WireEpoch (eon not known yet); Welcome
+// fixes the session's real eon# + epoch#, covered by the confirm MAC.
 //
 //	th1 = KDF("th1", exporter, ClientHello, ServerHello body)
 //	th2 = KDF("th2", th1, ct)
@@ -56,6 +59,8 @@ type Session struct {
 	TLS     TLSInfo
 	PQSig   bool // the peer's transcript signature included ML-DSA
 	Params  []byte
+	Eon     uint32 // real eon# for post-Welcome packets (0 = dev/none)
+	Epoch   uint64 // session epoch# for post-Welcome packets
 	c2s     [32]byte
 	s2c     [32]byte
 }
@@ -156,16 +161,20 @@ func Client(rw io.ReadWriter, exporter []byte, me *sig.Signer, name string,
 	}
 	d = Dec{B: w}
 	sid, mac, params := d.Bytes(), d.Bytes(), d.Bytes()
+	eon, epoch := d.U32(), d.U64()
 	if err := d.Done(); err != nil || len(sid) != 8 {
 		return nil, ErrFrame
 	}
 	k := qhash.KDF32(ctxKey, exporter, ss[:], th2[:])
 	defer clear(k[:])
-	want := qhash.KDF32(ctxConf, k[:], sid, params)
+	var meta Enc
+	meta.U32(eon)
+	meta.U64(epoch)
+	want := qhash.KDF32(ctxConf, k[:], sid, params, meta.B)
 	if !hmac.Equal(mac, want[:]) {
 		return nil, ErrConfirm
 	}
-	s := &Session{Peer: "server", PeerKey: serverKey, PQSig: hasPQ(sSig), Params: params}
+	s := &Session{Peer: "server", PeerKey: serverKey, PQSig: hasPQ(sSig), Params: params, Eon: eon, Epoch: epoch}
 	copy(s.ID[:], sid)
 	s.setKeys(k)
 	return s, nil
@@ -175,10 +184,10 @@ func Client(rw io.ReadWriter, exporter []byte, me *sig.Signer, name string,
 // the key the client presents must equal it byte for byte.
 type Lookup func(name string) (sig.PublicKey, error)
 
-// Server runs the server side. params goes to the client in Welcome
-// (authenticated by the key-confirmation MAC).
+// Server runs the server side. params, eon# and epoch# go to the client in
+// Welcome (authenticated by the key-confirmation MAC).
 func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
-	requirePQ bool, params []byte) (*Session, error) {
+	requirePQ bool, params []byte, eon uint32, epoch uint64) (*Session, error) {
 	ch, err := expect(rw, SenderNode, MClientHello)
 	if err != nil {
 		return nil, err
@@ -237,13 +246,18 @@ func Server(rw io.ReadWriter, exporter []byte, me *sig.Signer, lookup Lookup,
 	defer clear(ss[:])
 	k := qhash.KDF32(ctxKey, exporter, ss[:], th2[:])
 	defer clear(k[:])
-	s := &Session{Peer: name, PeerKey: enrolled, PQSig: hasPQ(cSig), Params: params}
+	s := &Session{Peer: name, PeerKey: enrolled, PQSig: hasPQ(cSig), Params: params, Eon: eon, Epoch: epoch}
 	rand.Read(s.ID[:])
-	mac := qhash.KDF32(ctxConf, k[:], s.ID[:], params)
+	var meta Enc
+	meta.U32(eon)
+	meta.U64(epoch)
+	mac := qhash.KDF32(ctxConf, k[:], s.ID[:], params, meta.B)
 	e = Enc{}
 	e.Bytes(s.ID[:])
 	e.Bytes(mac[:])
 	e.Bytes(params)
+	e.U32(eon)
+	e.U64(epoch)
 	if err := sendFrame(rw, SenderServer, MWelcome, e.B); err != nil {
 		return nil, err
 	}

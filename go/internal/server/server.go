@@ -43,6 +43,8 @@ type Config struct {
 	ChaffPct  uint8
 	Quorum    int                     // opnode co-signatures needed for a checkpoint; 0 = all online nodes
 	RequirePQ bool                    // refuse transcript signatures without ML-DSA
+	Eon       uint32                  // eon# stamped on post-handshake wire packets (DIR/eon manifest; 0 = dev/none)
+	Admin     string                  // enrolled node name allowed signed admin ops ("" = none)
 	Event     func(kind, text string) // → ledger (cmd wires it)
 	Log       func(format string, args ...any)
 }
@@ -61,6 +63,8 @@ type sess struct {
 	node  *node
 	addr  *net.UDPAddr
 	conn  *tls.Conn
+	eon   uint32
+	epoch uint64
 	fault bool
 }
 
@@ -84,6 +88,7 @@ type Server struct {
 	mu        sync.Mutex
 	nodes     map[string]*node
 	byID      map[[8]byte]*sess
+	epoch     uint64
 	canon     *canon.Store
 	ckpt      *ckptState
 	cosigns   map[ckptKey]map[string][]byte
@@ -476,7 +481,11 @@ func (s *Server) HandleNode(c *tls.Conn, info transport.TLSInfo) {
 		}
 		return sig.PublicKey{}, transport.ErrNotEnrolled
 	}
-	ses, err := transport.Server(c, ex, s.signer, lookup, s.c.RequirePQ, s.params().Encode())
+	s.mu.Lock()
+	s.epoch++
+	epoch := s.epoch
+	s.mu.Unlock()
+	ses, err := transport.Server(c, ex, s.signer, lookup, s.c.RequirePQ, s.params().Encode(), s.c.Eon, epoch)
 	if err != nil {
 		s.c.Log("server: %s: %v", c.RemoteAddr(), err)
 		s.c.Event("node.refused", fmt.Sprintf("%s: %v", c.RemoteAddr(), err))
@@ -486,7 +495,7 @@ func (s *Server) HandleNode(c *tls.Conn, info transport.TLSInfo) {
 	if err != nil {
 		return
 	}
-	se := &sess{id: ses.ID, ch: ch, conn: c}
+	se := &sess{id: ses.ID, ch: ch, conn: c, eon: ses.Eon, epoch: ses.Epoch}
 	s.mu.Lock()
 	n, ok := s.nodes[ses.Peer]
 	if !ok { // revoked mid-handshake
@@ -508,7 +517,7 @@ func (s *Server) HandleNode(c *tls.Conn, info transport.TLSInfo) {
 	s.mu.Unlock()
 	s.c.Event("node.join", fmt.Sprintf("%s joined from %s · %s · ML-DSA %v", ses.Peer, c.RemoteAddr(), info, ses.PQSig))
 
-	bye := s.loop(c, n)
+	bye := s.loop(c, n, se)
 
 	s.mu.Lock()
 	if n.sess == se {
@@ -528,13 +537,13 @@ func (s *Server) HandleNode(c *tls.Conn, info transport.TLSInfo) {
 	}
 }
 
-func srvFrame(c *tls.Conn, t transport.MsgType, body []byte) error {
+func srvFrame(c *tls.Conn, se *sess, t transport.MsgType, body []byte) error {
 	return transport.WritePacket(c, transport.Packet{Sender: transport.SenderServer, Type: t, Body: body,
-		Epoch: transport.WireEpoch, Eon: transport.WireEon})
+		Epoch: se.epoch, Eon: se.eon})
 }
 
 // loop serves requests on the control channel. true = clean goodbye.
-func (s *Server) loop(c *tls.Conn, n *node) bool {
+func (s *Server) loop(c *tls.Conn, n *node, se *sess) bool {
 	for {
 		c.SetDeadline(time.Now().Add(s.c.Timeout + 30*time.Second))
 		p, err := transport.ReadPacket(c)
@@ -542,7 +551,12 @@ func (s *Server) loop(c *tls.Conn, n *node) bool {
 			return false
 		}
 		if p.Sender != transport.SenderNode {
-			srvFrame(c, transport.MError, []byte("unexpected sender type"))
+			srvFrame(c, se, transport.MError, []byte("unexpected sender type"))
+			return false
+		}
+		if p.Eon != se.eon || p.Epoch != se.epoch {
+			s.c.Event("node.fault", n.name+": stale wire eon#/epoch#")
+			srvFrame(c, se, transport.MError, []byte("unexpected eon/epoch"))
 			return false
 		}
 		t, b := p.Type, p.Body
@@ -552,42 +566,42 @@ func (s *Server) loop(c *tls.Conn, n *node) bool {
 			return true
 		case transport.MStatusReq:
 			j, _ := json.Marshal(s.Status())
-			if srvFrame(c, transport.MStatus, j) != nil {
+			if srvFrame(c, se, transport.MStatus, j) != nil {
 				return false
 			}
 		case transport.MRootReport:
 			d := transport.Dec{B: b}
 			ln, root, sg := d.U64(), d.Bytes(), d.Bytes()
 			if d.Done() != nil || len(root) != 32 {
-				srvFrame(c, transport.MError, []byte("bad root report"))
+				srvFrame(c, se, transport.MError, []byte("bad root report"))
 				return false
 			}
 			if err := sig.Verify(n.key, transport.PurposeRoot, transport.RootMsg(ln, root), sg, s.c.RequirePQ); err != nil {
-				srvFrame(c, transport.MError, []byte("root signature invalid"))
+				srvFrame(c, se, transport.MError, []byte("root signature invalid"))
 				s.c.Event("node.fault", n.name+": forged root report")
 				return false
 			}
 			s.mu.Lock()
 			n.st.RootLen, n.st.Root = ln, hex.EncodeToString(root)
 			s.mu.Unlock()
-			if srvFrame(c, transport.MStatus, nil) != nil {
+			if srvFrame(c, se, transport.MStatus, nil) != nil {
 				return false
 			}
 		case transport.MLeafSubmit:
 			d := transport.Dec{B: b}
 			msg, sg := d.Bytes(), d.Bytes()
 			if d.Done() != nil {
-				srvFrame(c, transport.MError, []byte("bad leaf submission"))
+				srvFrame(c, se, transport.MError, []byte("bad leaf submission"))
 				return false
 			}
 			if err := sig.Verify(n.key, transport.PurposeLeaves, msg, sg, s.c.RequirePQ); err != nil {
-				srvFrame(c, transport.MError, []byte("leaf submission signature invalid"))
+				srvFrame(c, se, transport.MError, []byte("leaf submission signature invalid"))
 				s.c.Event("node.fault", n.name+": forged leaf submission")
 				return false
 			}
 			es, err := transport.DecodeLeafEntries(msg)
 			if err != nil {
-				srvFrame(c, transport.MError, []byte("bad leaf batch"))
+				srvFrame(c, se, transport.MError, []byte("bad leaf batch"))
 				return false
 			}
 			ce := make([]canon.Entry, len(es))
@@ -599,25 +613,25 @@ func (s *Server) loop(c *tls.Conn, n *node) bool {
 				if errors.Is(err, canon.ErrEquivocation) {
 					s.c.Event("node.fault", n.name+": equivocation — "+err.Error())
 				}
-				srvFrame(c, transport.MError, []byte(err.Error()))
+				srvFrame(c, se, transport.MError, []byte(err.Error()))
 				return false
 			}
 			s.mu.Lock()
 			n.st.CanonNext = next
 			s.mu.Unlock()
-			if srvFrame(c, transport.MStatus, nil) != nil {
+			if srvFrame(c, se, transport.MStatus, nil) != nil {
 				return false
 			}
 		case transport.MCkptReq:
 			j, _ := json.Marshal(s.Checkpoint())
-			if srvFrame(c, transport.MStatus, j) != nil {
+			if srvFrame(c, se, transport.MStatus, j) != nil {
 				return false
 			}
 		case transport.MCoSign:
 			d := transport.Dec{B: b}
 			ln, root, sg := d.U64(), d.Bytes(), d.Bytes()
 			if d.Done() != nil || len(root) != 32 {
-				srvFrame(c, transport.MError, []byte("bad cosign"))
+				srvFrame(c, se, transport.MError, []byte("bad cosign"))
 				return false
 			}
 			cp, err := s.addCosign(n, ln, root, sg)
@@ -625,43 +639,104 @@ func (s *Server) loop(c *tls.Conn, n *node) bool {
 				if errors.Is(err, sig.ErrInvalid) || errors.Is(err, sig.ErrFormat) || errors.Is(err, sig.ErrNeedPQ) {
 					s.c.Event("node.fault", n.name+": forged checkpoint cosign")
 				}
-				srvFrame(c, transport.MError, []byte(err.Error()))
+				srvFrame(c, se, transport.MError, []byte(err.Error()))
 				return false
 			}
 			j, _ := json.Marshal(cp)
-			if srvFrame(c, transport.MStatus, j) != nil {
+			if srvFrame(c, se, transport.MStatus, j) != nil {
 				return false
 			}
 		case transport.MRulePush:
 			d := transport.Dec{B: b}
 			tbl, sg := d.Bytes(), d.Bytes()
 			if d.Done() != nil || len(tbl) == 0 || len(tbl) > transport.MaxRuleTable {
-				srvFrame(c, transport.MError, []byte("bad rule table push"))
+				srvFrame(c, se, transport.MError, []byte("bad rule table push"))
 				return false
 			}
 			if err := sig.Verify(n.key, transport.PurposeRules, tbl, sg, s.c.RequirePQ); err != nil {
-				srvFrame(c, transport.MError, []byte("rule table signature invalid"))
+				srvFrame(c, se, transport.MError, []byte("rule table signature invalid"))
 				s.c.Event("node.fault", n.name+": forged rule table")
 				return false
 			}
 			h, err := s.storeRule(n.name, tbl)
 			if err != nil {
-				srvFrame(c, transport.MError, []byte(err.Error()))
+				srvFrame(c, se, transport.MError, []byte(err.Error()))
 				return false
 			}
-			if srvFrame(c, transport.MStatus, []byte(h)) != nil {
+			if srvFrame(c, se, transport.MStatus, []byte(h)) != nil {
 				return false
 			}
 		case transport.MRuleReq:
 			raw, _, _, _ := s.RuleTable()
-			if srvFrame(c, transport.MStatus, raw) != nil {
+			if srvFrame(c, se, transport.MStatus, raw) != nil {
+				return false
+			}
+		case transport.MAdminReq:
+			if !s.handleAdmin(c, se, n, b) {
 				return false
 			}
 		default:
-			srvFrame(c, transport.MError, []byte("unexpected message"))
+			srvFrame(c, se, transport.MError, []byte("unexpected message"))
 			return false
 		}
 	}
+}
+
+// handleAdmin: signed admin request from an enrolled node. only the node named
+// by Config.Admin may proceed; every response is signed by the server key and
+// bound to this session + request nonce.
+func (s *Server) handleAdmin(c *tls.Conn, se *sess, n *node, b []byte) bool {
+	sid, nonce, op, arg, sg, err := transport.DecodeAdminReq(b)
+	if err != nil || sid != se.id {
+		srvFrame(c, se, transport.MError, []byte("bad admin request"))
+		return false
+	}
+	msg := transport.AdminReqMsg(sid, nonce, op, arg)
+	if err := sig.Verify(n.key, transport.PurposeAdmin, msg, sg, s.c.RequirePQ); err != nil {
+		s.c.Event("node.fault", n.name+": forged admin request")
+		srvFrame(c, se, transport.MError, []byte("admin signature invalid"))
+		return false
+	}
+	if s.c.Admin == "" || n.name != s.c.Admin {
+		s.c.Event("admin.denied", n.name+" attempted admin op "+op)
+		srvFrame(c, se, transport.MError, []byte("admin: not authorized"))
+		return false
+	}
+	var out []byte
+	var opErr error
+	switch op {
+	case transport.AdminNodes:
+		out, opErr = json.Marshal(s.Status())
+		if opErr == nil {
+			s.c.Event("admin.nodes", n.name+" queried node status")
+		}
+	case transport.AdminRevoke:
+		if opErr = s.Revoke(arg); opErr == nil {
+			out, _ = json.Marshal(map[string]string{"revoked": arg})
+			s.c.Event("admin.revoke", n.name+" revoked "+arg)
+		}
+	case transport.AdminReload:
+		var added, removed []string
+		added, removed, opErr = s.Reload()
+		if opErr == nil {
+			out, _ = json.Marshal(transport.AdminReloadResult{Added: added, Removed: removed})
+			s.c.Event("admin.reload", fmt.Sprintf("%s reloaded nodes.json · added %v · removed %v", n.name, added, removed))
+		}
+	default:
+		opErr = fmt.Errorf("unknown admin op %q", op)
+	}
+	ok := opErr == nil
+	errMsg := ""
+	if opErr != nil {
+		errMsg, out = opErr.Error(), nil
+	}
+	rsg, err := s.signer.Sign(transport.PurposeAdminResp, transport.AdminRespMsg(sid, nonce, ok, errMsg, out))
+	if err != nil {
+		srvFrame(c, se, transport.MError, []byte("admin response signing failed"))
+		return false
+	}
+	resp := transport.EncodeAdminResp(sid, nonce, ok, errMsg, out, rsg)
+	return srvFrame(c, se, transport.MAdmin, resp) == nil
 }
 
 // ServeUDP reads sealed datagrams until Close.

@@ -19,6 +19,7 @@ var tabKeys = map[int]map[string]string{
 	TFiles:    {"e": "file:edit", "n": "file:new", "r": "file:rename", "D": "file:delete"},
 	TRules:    {"e": "rule:edit", "n": "rule:new", "D": "rule:delete", "p": "rule:push"},
 	TReactors: {"c": "reactor:clear"},
+	THaystack: {"r": "haystack:recover", "s": "haystack:reveal", "v": "haystack:link", "o": "haystack:save"},
 }
 
 // ── editor ──────────────────────────────────────────────────────────────────
@@ -180,6 +181,18 @@ func (m *Model) realAction(a string) tea.Cmd {
 	case "slot:rm":
 		n, _ := strconv.Atoi(arg)
 		report(m.Sim.RemoveSlot(n), fmt.Sprintf("⌂ keyslot %d removed and overwritten", n))
+	case "haystack:recover":
+		m.setTab(THaystack)
+		if m.hsRecover {
+			return nil
+		}
+		return m.rcOpen(m.hsTargetDir(), "", "", 0, false)
+	case "haystack:reveal":
+		return m.rcReveal()
+	case "haystack:link":
+		return m.rcLink(arg)
+	case "haystack:save":
+		return m.rcSavePrompt()
 	case "reactor:clear":
 		r := m.Sim.Reactors[m.sel]
 		if !r.Safe {
@@ -312,6 +325,23 @@ func (m *Model) realCmd(f []string, raw string) (tea.Cmd, bool) {
 		return m.realAction("rule:push:yes"), true
 	case "haystack":
 		m.setTab(THaystack)
+		if len(f) >= 2 {
+			switch f[1] {
+			case "recover", "rec":
+				return m.rcCommand(f), true
+			case "link":
+				return m.rcLink(rest(2)), true
+			case "out", "save":
+				if len(f) < 3 {
+					m.say("usage: :haystack out FILE")
+					return nil, true
+				}
+				return m.rcSave(rest(2)), true
+			}
+		}
+		if m.hsRecover {
+			m.rcExit()
+		}
 		if len(f) >= 2 {
 			d := rest(1)
 			m.hsDir = d

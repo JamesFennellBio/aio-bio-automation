@@ -7,10 +7,10 @@ dev:            ## hot-reloading mock TUI (needs air)
 	cd $(GO_DIR) && air
 
 mock:           ## run the mock once
-	cd $(GO_DIR) && go run ./cmd/qslims-mock
+	cd $(GO_DIR) && go run ./cmd/qslims-mock -dev
 
 mock-lite:
-	cd $(GO_DIR) && go run ./cmd/qslims-mock -lite
+	cd $(GO_DIR) && go run ./cmd/qslims-mock -lite -dev
 
 test:
 	cd $(GO_DIR) && go test ./...

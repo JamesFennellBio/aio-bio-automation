@@ -7,7 +7,7 @@ tmp_dir = "tmp"
 [build]
   cmd = "go build -o ./tmp/qslims-mock ./cmd/qslims-mock"
   entrypoint = ["./tmp/qslims-mock"]
-  args_bin = ["-state", "./tmp/ui-state.json"]
+  args_bin = ["-state", "./tmp/ui-state.json", "-dev"]
   include_ext = ["go", "json"]
   exclude_dir = ["tmp", "vendor", "testdata"]
   exclude_regex = ["_test\\.go$"]

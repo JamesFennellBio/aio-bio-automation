@@ -74,6 +74,10 @@ func (m *Model) tabSegs(in int) []seg {
 			case Vim:
 				key = fmt.Sprint(i + 1)
 				name = strings.ToLower(name)
+			default:
+				if i >= 8 { // 9th tab is not an F-key: F9 cycles mode
+					key = tabHotkey[i]
+				}
 			}
 			if i == m.Tab {
 				out = append(out, seg{" " + key + " " + name + " ", segOn, act})
@@ -333,7 +337,7 @@ var viewKeys = [][][2]string{
 	TFiles:    {{"↑↓", "file"}, {"⏎/e", "edit"}, {"n", "new"}, {"r", "rename"}, {"D", "delete"}},
 	TLedger:   {{"↑↓", "leaf"}, {"⏎", "prove inclusion"}},
 	TEon:      {{"⏎", "re-check manifest"}},
-	THaystack: {{"↑↓", "option"}, {"␣", "toggle"}, {"⏎", "next"}, {"⌫", "back"}},
+	THaystack: {{"↑↓", "option"}, {"␣", "toggle"}, {"⏎", "next"}, {"⌫", "back"}, {"r", "recover"}},
 	TLink:     {{"⏎", "reconnect now"}},
 	TSettings: {{"↑↓", "setting"}, {"←→", "change"}},
 }
@@ -890,6 +894,9 @@ func (m *Model) viewLedger(w, h int) Lines {
 // ── HAYSTACK ────────────────────────────────────────────────────────────────
 
 func (m *Model) viewHaystack(w, h int) Lines {
+	if m.hsRecover {
+		return m.viewHaystackRecover(w, h)
+	}
 	s := m.S
 	bw := min(w-4, 84)
 	in := bw - 2
@@ -924,6 +931,7 @@ func (m *Model) viewHaystack(w, h int) Lines {
 			s.Sel.Render(" ▸ " + s.fit(dir, in-6)), "",
 			s.Err.Render(" ✖ EVERYTHING in that directory becomes the drive (it must be empty or absent)."),
 			s.Dim.Render(" Mount your USB drive, then point here with  :haystack /path/to/usb"),
+			s.Dim.Render(" Recover an existing drive:  :haystack recover /path/to/usb  (or press r)"),
 			s.Dim.Render(" A Haystack is a RECOVERY drive, not a passkey. Recovery takes minutes to hours."),
 		}
 	case 1:

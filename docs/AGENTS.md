@@ -91,3 +91,33 @@ Claim on the bus first; touch only the named area, coordinate with lead:
 - **T2 haystack — DONE + integrated:** `go/internal/haystack` + `go/cmd/qslims-haystack`; lead replaced the fake HAYSTACK wizard with real async creation (progress phases, PIN prompt, oracle choice, real needle/oracle display, ledger seal, cancellation), `:haystack DIR` target override, tests `ui.TestHaystackWizardWiring`/`TestHaystackCancel`, CLI tests.
 - **T3 firmware — DONE:** `firmware/qrul` (no_std, zero deps, zero unsafe, 12 host tests, golden vectors from real Go rules), `firmware/esp32` (esp-hal 1.2.3, ESP32-C6 + C3 release ELFs build), `firmware/tools/vectors`, `firmware/README.md`. No `espflash` on machine; pins/MSRV documented.
 - **Lead additional:** agent bus (`scripts/bus`, `docs/AGENT_BUS.md`), mutex (`scripts/qslock`, `docs/CONCURRENCY.md`), AI in/out export (`scripts/ai_log`), rule distribution over control channel (`MRulePush`/`MRuleReq`), PK_SCI scientist registry + server ledger recipients (`qslims-server sci/ rules`), integration + tests.
+
+
+---
+
+## Round 2 — remaining spec gaps (2026-12-20 late)
+
+Same rules as above. New owners + file ownership (do not edit outside your list; coordinate via `scripts/bus`; lead sole committer; no git add/commit/reset):
+
+| Task | Worker | Owns | Goal |
+|---|---|---|---|
+| R2-1 | `worker-opkeys` | `go/internal/opkeys/**` (new), `go/cmd/qslims-opnode/**` (new optional), `go/cmd/qslims-mock/**`, `go/internal/mock/devkeys.go` | Real opnode key/unlock: vault-backed scientist hybrid seed + operator signer, prompted unlock (password/keyfile/diceware), no dev keyfile in real path; keep dev tests working. |
+| R2-2 | `worker-recovery` (old worker-haystack) | `go/internal/ui/**`, `go/internal/vault/**` | Haystack recovery flow in TUI (needle+PIN input, oracle check, background RecoverContext progress, show/verify secret) + vault `KindHaystack` slot hook; tests. |
+| R2-3 | `worker-hw` (old worker-fw) | `firmware/**` | Real ESP32-C6/C3 sensor/actuator Board drivers (ADC/PWM/GPIO, SAFE_STATE low) + node sealed UDP heartbeat/table link as far as feasible; rebuild both release ELFs; zero unsafe; README updates. |
+| R2-4 | `worker-admin` | `go/internal/transport/**`, `go/internal/server/**`, `go/internal/link/**`, `go/internal/eon/**`, `go/internal/mock/linksim.go`, `go/cmd/qslims-server/**` | Admin operations over control channel (signed admin request/response, node status/revoke/etc minimal) + wire real `eon#`/`epoch#` from manifest/session into wire packets; PK_SCI decryption e2e test; tests green. |
+| R2-5 | `worker-fido2` | `go/internal/fido2/**` (new), `go/cmd/qslims-fido2/**` (new), new files only in `go/internal/vault/fido2*.go` | Real FIDO2 hmac-secret passkey support behind `//go:build fido2` cgo libfido2 (system libfido2 1.17 present); non-cgo stub; secret usable as vault `FIDO2` slot; unit tests + both tag builds. Avoid new Go deps if possible (cgo direct); report dep justification. |
+| R2-6 | `worker-h2` | `go/internal/proxy/**` | HTTP/2 (`h2`) on proxy HTTP side without breaking `qslims/1`; stdlib only if possible; tests. |
+| R2-7 | `worker-polish` | `go/internal/flock/**`, `docs/MOCKUPS.txt`, `go/internal/ledger/**` | Windows flock (`flock_windows.go`), regenerate MOCKUPS.txt from real renderer (lead may refresh after UI changes), lite-build audit, investigate/implement safe ledger batching (else report plan), report dev leftovers — don't delete user data. |
+
+Workers post `hello`/`claim`, `interface` early, `progress`, `done`; run own-package tests only during concurrent edits; lead integrates and runs full suite + signed commit. `scripts/ai_log` exports every new worker's in/out + bus to `docs/CHAT-2026-12-20-deepseek.md`.
+
+
+### Round 2 completion (2026-12-20 ~23:05Z)
+
+- **R2-1 opkeys DONE:** `internal/opkeys` vault-backed `.opnode-keys` object (sciSeed + opSeed), hidden termios unlock (password/diceware/keyfile), new `-dev` explicit dev mode in `qslims-mock`; real default path uses real PK_SCI/operator keys; Makefile/.air.toml dev pass `-dev`; lead gated `mock.openVault` dev probe via `Config.NoDevVault`.
+- **R2-2 recovery DONE:** `ui/haystack_recover.go` 6-step TUI recovery (dir/needle/PIN/review/running/recovered) with async `RecoverContext`, oracle-first, reveal-once, explicit 0600 out file, ledger fingerprint only, cancel; vault `KindHaystack` hooks (`AddHaystackSlot`/`UnlockHaystack`); F9 mode-cycle/tab-label fix.
+- **R2-4 admin DONE:** signed `MAdminReq`/`MAdmin` (session+nonce bound, `Config.Admin` enrolled node name), ops nodes/revoke/reload, `Link.Admin*`, `-admin` flag; real `Eon` in `Config.Eon` from manifest + per-session `Epoch` in Welcome; post-Welcome packets enforce match; PK_SCI server ledger decrypt e2e tests.
+- **R2-5 fido2 DONE:** `internal/fido2` direct cgo libfido2 behind `fido2 && cgo` (list/create hmac-secret/derive), stub default; vault `AddFIDO2Slot`/`UnlockFIDO2` + `vault.fido2.json` descriptor; CLI `qslims-fido2`; tests default + tagged (attached YubiKey enumerated; touch/PIN hardware path untested).
+- **R2-6 h2 DONE:** proxy offers ALPN `qslims/1,h2,http/1.1`; stdlib `http.Server.Protocols{HTTP1,HTTP2}`; `TestHTTP2AndHTTP1`.
+- **R2-7 polish DONE:** Windows flock (`flock_windows.go`, cross-compiled), `AppendBatch` in ledger + tests, lite build audit, MOCKUPS refresh (lead refreshed after UI changes), dev leftovers reported (not deleted).
+- **R2-3 hw DONE:** esp32 real LEDC PWM actuators + ADC1 calibrated sensors + C6 PCNT tach (C3 cfg-gated None), SAFE_STATE all 0%; new `firmware/node` no_std crate (sealed UDP 512-B + replay window, BLAKE3 KDF, NodeLink heartbeat/chaff, wire frame, TableStore verify hook) + Go golden vectors; release ELFs C6 147348 B / C3 158164 B build clippy/fmt clean; zero unsafe; Wi-Fi/verify/espflash physical limits documented in firmware/README.md.

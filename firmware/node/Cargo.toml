@@ -1,0 +1,17 @@
+[package]
+name = "qslims-node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+rust-version = "1.95"
+description = "Q-SLIMS ESP32 node core: sealed UDP link, signed QRUL tables, hardware calibration (no_std, zero unsafe)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+qrul = { path = "../qrul" }
+# ChaCha20-Poly1305 AEAD for the exact Go-parity 512-B sealed UDP datagram.
+# default-features=false strips alloc/std: we use the fixed-buffer in-place API.
+chacha20poly1305 = { version = "=0.10.1", default-features = false }
+# BLAKE3 (no_std, default-features=false) for BLAKE3-KDF session-key hooks and
+# the control-channel wire-packet checksum (exact Go parity).
+blake3 = { version = "=1.8.9", default-features = false }

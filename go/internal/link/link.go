@@ -28,7 +28,9 @@ type Link struct {
 	B      transport.Bundle
 	TLS    transport.TLSInfo
 	Params transport.Params
-	PQSig  bool // the server's transcript signature carried ML-DSA
+	PQSig  bool   // the server's transcript signature carried ML-DSA
+	Eon    uint32 // session eon# for post-handshake packets
+	Epoch  uint64 // session epoch# for post-handshake packets
 
 	me   *sig.Signer
 	conn *tls.Conn
@@ -36,6 +38,7 @@ type Link struct {
 	udp  *net.UDPConn
 	cmu  sync.Mutex // one request at a time on the control channel
 
+	adminSeq       atomic.Uint64
 	seq            atomic.Uint64
 	rtt            atomic.Int64 // µs, last ack
 	lastAck        atomic.Int64 // unix ns
@@ -105,7 +108,7 @@ func Dial(ctx context.Context, b transport.Bundle, me *sig.Signer) (*Link, error
 	if err != nil {
 		return fail(err)
 	}
-	return &Link{B: b, TLS: info, Params: p, PQSig: ses.PQSig, me: me, conn: c, ch: ch, udp: u}, nil
+	return &Link{B: b, TLS: info, Params: p, PQSig: ses.PQSig, Eon: ses.Eon, Epoch: ses.Epoch, me: me, conn: c, ch: ch, udp: u}, nil
 }
 
 // Run sends heartbeats (+ chaff) and reads acks until ctx ends or the link breaks.
@@ -209,24 +212,36 @@ func (l *Link) Silence() time.Duration {
 	return time.Since(time.Unix(0, t))
 }
 
-func (l *Link) request(t transport.MsgType, body []byte) ([]byte, error) {
-	l.cmu.Lock()
-	defer l.cmu.Unlock()
+// call: one control-channel request/response round trip. l.cmu must be held.
+func (l *Link) call(t transport.MsgType, body []byte) (transport.Packet, error) {
 	l.conn.SetDeadline(time.Now().Add(10 * time.Second))
 	defer l.conn.SetDeadline(time.Time{})
 	if err := transport.WritePacket(l.conn, transport.Packet{Sender: transport.SenderNode, Type: t, Body: body,
-		Epoch: transport.WireEpoch, Eon: transport.WireEon}); err != nil {
-		return nil, err
+		Epoch: l.Epoch, Eon: l.Eon}); err != nil {
+		return transport.Packet{}, err
 	}
 	p, err := transport.ReadPacket(l.conn)
 	if err != nil {
-		return nil, err
+		return p, err
 	}
 	if p.Sender != transport.SenderServer {
-		return nil, transport.ErrSender
+		return p, transport.ErrSender
+	}
+	if p.Epoch != l.Epoch || p.Eon != l.Eon {
+		return p, fmt.Errorf("%w: server eon#/epoch# mismatch", transport.ErrFrame)
 	}
 	if p.Type == transport.MError {
-		return nil, fmt.Errorf("link: server: %s", p.Body)
+		return p, fmt.Errorf("link: server: %s", p.Body)
+	}
+	return p, nil
+}
+
+func (l *Link) request(t transport.MsgType, body []byte) ([]byte, error) {
+	l.cmu.Lock()
+	defer l.cmu.Unlock()
+	p, err := l.call(t, body)
+	if err != nil {
+		return nil, err
 	}
 	if p.Type != transport.MStatus {
 		return nil, transport.ErrFrame
@@ -309,6 +324,71 @@ func (l *Link) PushRules(table []byte) (string, error) {
 	return string(b), nil
 }
 
+// Admin issues a signed admin operation (nodes / revoke / reload). Only an
+// enrolled node named by the server's Config.Admin may succeed; the signed
+// response is verified against the pinned server identity.
+func (l *Link) Admin(op, arg string) ([]byte, error) {
+	if op == "" || len(op) > 64 || len(arg) > 1024 {
+		return nil, transport.ErrFrame
+	}
+	l.cmu.Lock()
+	defer l.cmu.Unlock()
+	sid := l.ch.ID
+	nonce := l.adminSeq.Add(1)
+	sg, err := l.me.Sign(transport.PurposeAdmin, transport.AdminReqMsg(sid, nonce, op, arg))
+	if err != nil {
+		return nil, err
+	}
+	p, err := l.call(transport.MAdminReq, transport.EncodeAdminReq(sid, nonce, op, arg, sg))
+	if err != nil {
+		return nil, err
+	}
+	if p.Type != transport.MAdmin {
+		return nil, transport.ErrFrame
+	}
+	rsid, rnonce, ok, errMsg, body, rsg, err := transport.DecodeAdminResp(p.Body)
+	if err != nil || rsid != sid || rnonce != nonce {
+		return nil, transport.ErrFrame
+	}
+	sk, err := l.B.Key()
+	if err != nil {
+		return nil, err
+	}
+	if err := sig.Verify(sk, transport.PurposeAdminResp, transport.AdminRespMsg(rsid, rnonce, ok, errMsg, body), rsg, l.B.RequirePQ); err != nil {
+		return nil, fmt.Errorf("link: admin response signature: %w", err)
+	}
+	if !ok {
+		return nil, fmt.Errorf("link: admin: %s", errMsg)
+	}
+	return body, nil
+}
+
+// AdminStatus: the server's node status via the signed admin channel.
+func (l *Link) AdminStatus() ([]transport.NodeStatus, error) {
+	b, err := l.Admin(transport.AdminNodes, "")
+	if err != nil {
+		return nil, err
+	}
+	var st []transport.NodeStatus
+	return st, json.Unmarshal(b, &st)
+}
+
+// AdminRevoke: revoke an enrolled node via the signed admin channel.
+func (l *Link) AdminRevoke(name string) error {
+	_, err := l.Admin(transport.AdminRevoke, name)
+	return err
+}
+
+// AdminReload: reload nodes.json on the running server via the admin channel.
+func (l *Link) AdminReload() (transport.AdminReloadResult, error) {
+	var r transport.AdminReloadResult
+	b, err := l.Admin(transport.AdminReload, "")
+	if err != nil {
+		return r, err
+	}
+	return r, json.Unmarshal(b, &r)
+}
+
 // PullRules fetches the server's current QRUL rule table (nil if none yet).
 func (l *Link) PullRules() ([]byte, error) {
 	b, err := l.request(transport.MRuleReq, nil)
@@ -361,7 +441,7 @@ func (l *Link) Close() error {
 	l.cmu.Lock()
 	l.conn.SetDeadline(time.Now().Add(2 * time.Second))
 	transport.WritePacket(l.conn, transport.Packet{Sender: transport.SenderNode, Type: transport.MBye,
-		Epoch: transport.WireEpoch, Eon: transport.WireEon})
+		Epoch: l.Epoch, Eon: l.Eon})
 	l.cmu.Unlock()
 	l.udp.Close()
 	return l.conn.Close()

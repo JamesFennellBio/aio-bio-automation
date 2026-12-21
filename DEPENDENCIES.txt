@@ -37,10 +37,11 @@ EMBEDDED DATA (vendored into the binary, not downloaded)
                               Foundation, https://www.eff.org/dice
                               sha256 6d557f06…43bc522, pinned by a test.
 
-GO MODULES — planned, not yet added
-  [build tag fido2] github.com/keys-pub/go-libfido2
-                             FIDO2 hmac-secret passkeys. needs cgo + system
-                             libfido2, so it's OFF by default.
+SYSTEM LIB (optional, build tag fido2, cgo — NO new Go modules)
+  libfido2 1.17.0 (pkg-config) FIDO2 hmac-secret passkeys (go/internal/fido2,
+                             vault AddFIDO2Slot/UnlockFIDO2, cmd/qslims-fido2).
+                             Enabled only with: CGO_ENABLED=1 go build -tags fido2
+                             (needs libfido2 + libcrypto). Default build uses stub.
 
 STDLIB DOING THE HEAVY LIFTING (no deps)
   crypto/tls     TLS 1.3 only, X25519MLKEM768 hybrid key exchange
@@ -58,7 +59,15 @@ RUST CRATES — firmware/esp32 (actually built now; see firmware/README.md)
                              an esp-hal crate feature, NOT nightly Rust.
                              Provides Delay + TIMG watchdog.
   esp-println =0.18.0        auto-selected serial logging for boot/fire diagnostics
-  qrul (local crates.io no)  firmware/qrul path crate: no_std, zero deps, zero unsafe
+  qrul (local)              firmware/qrul path crate: no_std, zero deps, zero unsafe
+  qslims-node (local)       firmware/node path crate: no_std sealed UDP + QRUL table store,
+                            depends ONLY on chacha20poly1305 =0.10.1 (no_std/no_alloc)
+                            and blake3 =1.8.9 (no_std), plus local qrul; Cargo.lock pins
+                            aead 0.5.2/chacha20 0.9.1/cipher 0.4.4/poly1305 0.8.0/
+                            universal-hash 0.5.1/crypto-common 0.1.7/generic-array 0.14.7/
+                            inout 0.1.4/subtle 2.6.1/zeroize 1.9.2/opaque-debug 0.3.1 +
+                            arrayvec 0.7.9/cfg-if 1.0.5/constant_time_eq 0.6.2.
+                            NO TLS/ML-KEM/ML-DSA/Wi-Fi crate yet (LinkTransport hook).
   Cargo.lock pins esp-rom-sys 0.1.5, esp-metadata-generated 0.5.3, esp32c6 0.24.0,
                              esp32c3 0.33.0 (MSRV-safe transitive graph)
   PLANNED later (not added): ml-kem (RustCrypto), chacha20poly1305, blake3 no_std,

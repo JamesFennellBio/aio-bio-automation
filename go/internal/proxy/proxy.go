@@ -5,7 +5,7 @@
 //     re-verifies after the handshake, belt and braces)
 //   - per-IP and total connection caps, handshake deadline
 //   - routes by ALPN: "qslims/1" → the node protocol (in process);
-//     "http/1.1" → an optional upstream via httputil.ReverseProxy, with
+//     "h2" or "http/1.1" → an optional upstream via httputil.ReverseProxy, with
 //     hardening headers and X-Forwarded-* rewritten (never trusted from clients)
 //
 // anything else is closed without a word.
@@ -71,10 +71,13 @@ func New(c Config) *Proxy {
 	cfg.NextProtos = []string{"qslims/1"}
 	p := &Proxy{perIP: map[string]int{}, done: make(chan struct{})}
 	if c.Upstream != nil {
-		cfg.NextProtos = append(cfg.NextProtos, "http/1.1")
+		cfg.NextProtos = append(cfg.NextProtos, "h2", "http/1.1")
 		p.hconn = make(chan net.Conn)
+		protos := new(http.Protocols)
+		protos.SetHTTP1(true)
+		protos.SetHTTP2(true)
 		p.http = &http.Server{Handler: p.reverse(c.Upstream), ReadHeaderTimeout: 10 * time.Second,
-			IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10,
+			IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, Protocols: protos,
 			ConnState: func(nc net.Conn, s http.ConnState) {
 				if s == http.StateClosed || s == http.StateHijacked {
 					if f, ok := p.owned.LoadAndDelete(nc); ok {
@@ -208,7 +211,7 @@ func (p *Proxy) handle(raw net.Conn, ip string) {
 		p.count(func() { p.Stats.Node++ })
 		p.c.Node(c, info)
 		c.Close()
-	case "http/1.1":
+	case "http/1.1", "h2":
 		if p.hconn == nil {
 			return
 		}

@@ -20,11 +20,16 @@ type secretPrompt struct {
 	buf     []byte
 	first   []byte // set after the first entry when confirm is on
 	confirm bool
+	mask    bool
 	done    func(secret []byte) tea.Cmd // owns secret: must wipe it
 }
 
 func (m *Model) askSecret(label string, confirm bool, done func([]byte) tea.Cmd) {
-	m.secret = &secretPrompt{label: label, confirm: confirm, done: done}
+	m.secret = &secretPrompt{label: label, confirm: confirm, mask: true, done: done}
+}
+
+func (m *Model) askLine(label, initial string, done func([]byte) tea.Cmd) {
+	m.secret = &secretPrompt{label: label, buf: []byte(initial), done: done}
 }
 
 func (m *Model) secretKey(msg tea.KeyMsg) tea.Cmd {
@@ -77,8 +82,12 @@ func lastRune(b []byte) (rune, int) {
 
 func (m *Model) secretLine() string {
 	s := m.S
-	dots := strings.Repeat("•", min(len([]rune(string(m.secret.buf))), 40))
-	return s.Warn.Render(" ⚿ "+m.secret.label+": ") + s.Base.Render(dots) + s.Sel.Render(" ") + s.Dim.Render("   (hidden · Esc cancels)")
+	val := string(m.secret.buf)
+	if m.secret.mask {
+		val = strings.Repeat("•", min(len([]rune(val)), 40))
+		return s.Warn.Render(" ⚿ "+m.secret.label+": ") + s.Base.Render(val) + s.Sel.Render(" ") + s.Dim.Render("   (hidden · Esc cancels)")
+	}
+	return s.Warn.Render(" ✎ "+m.secret.label+": ") + s.Base.Render(val) + s.Sel.Render(" ") + s.Dim.Render("   (Enter accepts · Esc cancels)")
 }
 
 // ── background vault work (KDFs take ~1 s and 1 GiB: never on the UI thread) ─
@@ -112,7 +121,13 @@ func unlockCmd(dir string, kind vault.Kind, secret []byte) tea.Cmd {
 		if err != nil {
 			return unlockMsg{err: err}
 		}
-		v, n, err := l.Unlock(kind, secret)
+		var v *vault.Vault
+		var n int
+		if kind == vault.Haystack {
+			v, n, err = l.UnlockHaystack(secret)
+		} else {
+			v, n, err = l.Unlock(kind, secret)
+		}
 		return unlockMsg{v, n, err}
 	}
 }
@@ -151,6 +166,14 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 			m.say("already unlocked")
 			return nil, true
 		}
+		if len(f) >= 2 && f[1] == "haystack" {
+			if len(m.rcSecret) == 0 {
+				m.say("no recovered haystack secret: :haystack recover DIR first")
+				return nil, true
+			}
+			m.busyStart("unlocking vault via haystack slot")
+			return unlockCmd(sim.VaultDir, vault.Haystack, append([]byte(nil), m.rcSecret...)), true
+		}
 		if len(f) >= 3 && f[1] == "keyfile" {
 			kf, err := os.ReadFile(f[2])
 			if err != nil {
@@ -170,13 +193,26 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 		return nil, true
 	case "slot":
 		if len(f) < 2 {
-			m.say("usage: :slot add password|diceware|keyfile PATH [label] · :slot rm N")
+			m.say("usage: :slot add password|diceware|keyfile PATH|haystack [label] · :slot rm N")
 			return nil, true
 		}
 		if !need() {
 			return nil, true
 		}
 		switch {
+		case f[1] == "add" && len(f) >= 3 && f[2] == "haystack":
+			if len(m.rcSecret) == 0 {
+				m.say("no recovered haystack secret: :haystack recover DIR first")
+				return nil, true
+			}
+			sec := append([]byte(nil), m.rcSecret...)
+			if err := vault.ValidHaystackSecret(sec); err != nil {
+				clear(sec)
+				m.say("✖ " + err.Error())
+				return nil, true
+			}
+			m.busyStart("wrapping vault master key into a haystack keyslot")
+			return haystackSlotCmd(sim.Vault, label(3, "haystack"), sec), true
 		case f[1] == "add" && len(f) >= 3 && f[2] == "password":
 			lbl := label(3, "password")
 			m.askSecret("new vault passphrase", true, func(sec []byte) tea.Cmd {
@@ -195,6 +231,7 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 				return nil, true
 			}
 			m.reveal = phrase
+			m.revealTitle, m.revealHead, m.revealNote = "", "", ""
 			m.busyStart("deriving key: " + kdfName(pw.Default))
 			return addSlotCmd(sim.Vault, vault.Password, label(3, fmt.Sprintf("diceware %d words", m.dicewords)),
 				[]byte(phrase), pw.Default, fmt.Sprintf(" · %d-word diceware ≈ %.0f bits", m.dicewords, diceware.Bits(m.dicewords))), true
@@ -213,7 +250,7 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 			}
 			m.confirm = "slot:rm:" + f[2]
 		default:
-			m.say("usage: :slot add password|diceware|keyfile PATH [label] · :slot rm N")
+			m.say("usage: :slot add password|diceware|keyfile PATH|haystack [label] · :slot rm N")
 		}
 		return nil, true
 	}
@@ -247,12 +284,19 @@ func (m *Model) vaultMsg(msg tea.Msg) {
 func (m *Model) revealBox(w int) Lines {
 	s := m.S
 	in := min(w-4, 76)
-	return s.Box(Thick, s.Warn.Render(" ⚠ WRITE THIS DOWN NOW "), "", Lines{
-		"", s.center(s.Base.Render("your new vault passphrase (EFF diceware, CSPRNG):"), in-2), "",
+	title := " ⚠ WRITE THIS DOWN NOW "
+	head := "your new vault passphrase (EFF diceware, CSPRNG):"
+	note := fmt.Sprintf("%d words ≈ %.0f bits · it is NOT stored anywhere and will not be shown again",
+		len(strings.Fields(m.reveal)), diceware.Bits(len(strings.Fields(m.reveal))))
+	btn := " ⏎ I HAVE WRITTEN IT DOWN "
+	if m.revealHead != "" {
+		title, head, note, btn = m.revealTitle, m.revealHead, m.revealNote, " ⏎ I HAVE IT — HIDE "
+	}
+	return s.Box(Thick, s.Warn.Render(title), "", Lines{
+		"", s.center(s.Base.Render(head), in-2), "",
 		s.center(s.Rune.Render(m.reveal), in-2), "",
-		s.center(s.Dim.Render(fmt.Sprintf("%d words ≈ %.0f bits · it is NOT stored anywhere and will not be shown again",
-			len(strings.Fields(m.reveal)), diceware.Bits(len(strings.Fields(m.reveal))))), in-2), "",
-		s.center(s.Button(" ⏎ I HAVE WRITTEN IT DOWN ", true), in-2), "",
+		s.center(s.Dim.Render(note), in-2), "",
+		s.center(s.Button(btn, true), in-2), "",
 	}, in, 11)
 }
 

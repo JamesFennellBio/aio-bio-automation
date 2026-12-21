@@ -2,12 +2,14 @@
 //!
 //! Minimal stable-Rust + esp-hal loop:
 //!
-//! 1. boot HAL, bring up the board (LED, actuator stubs, watchdog),
-//! 2. read QRUL table bytes from flash (`table/default.qrul`), decode +
-//!    validate them (fail closed on any error),
-//! 3. every 100 ms tick: pet the watchdog, sample sensors through `Board`,
-//!    run `qrul::Table::step`, latch `SAFE_STATE`, drive actuators/heartbeat,
-//!    pet the watchdog again.
+//! 1. boot HAL, bring up LEDC PWM actuators, ADC1 sensors, PCNT tach,
+//!    LED and TIMG0 watchdog,
+//! 2. load the flash-linked QRUL table into the node `TableStore` (decode +
+//!    validate; fail closed on any error),
+//! 3. every 100 ms tick: pet the watchdog, sample ADC/tach sensors through
+//!    `Board`, run `qrul::Table::step`, latch `SAFE_STATE`, drive LEDC PWM
+//!    duties/heartbeat, poll the sealed-UDP link (when attached; otherwise
+//!    `HB` stays missing), pet the watchdog again.
 //!
 //! No `unsafe` blocks, no allocator, no espup. Stable RISC-V targets only.
 
@@ -18,10 +20,15 @@
 mod board;
 mod table_source;
 
-use board::{Board, EspBoard, PIN_AGITATOR, PIN_BASE, PIN_HEATER, PIN_LED, PIN_VALVE};
-use esp_hal::{clock::CpuClock, main};
+use board::{
+    Board, EspBoard, PIN_AGITATOR, PIN_BASE, PIN_DO, PIN_HEATER, PIN_LED, PIN_OD, PIN_P, PIN_PH,
+    PIN_RPM_TACH, PIN_T, PIN_VALVE,
+};
+use esp_hal::{clock::CpuClock, ledc::Ledc, main};
 use esp_println::println;
 use qrul::{Actuators, Readings, Sensor, Table};
+use qslims_node::link::{NodeLink, NullTransport};
+use qslims_node::table::TableStore;
 use table_source::{EmbeddedTable, TableSource};
 
 /// Control tick period.
@@ -58,40 +65,78 @@ fn main() -> ! {
     let config = esp_hal::Config::default().with_cpu_clock(CpuClock::max());
     let peripherals = esp_hal::init(config);
 
+    // LEDC 1 kHz timer for heater/base/valve/agitator PWM channels.
+    let mut ledc = Ledc::new(peripherals.LEDC);
+    board::set_ledc_clock(&mut ledc);
+    let pwm_timer = match board::init_pwm_timer(&ledc) {
+        Ok(t) => t,
+        Err(_) => {
+            println!("qsl: LEDC timer init failed");
+            esp_hal::system::software_reset()
+        }
+    };
+
     let mut board = EspBoard::new(
-        peripherals.GPIO8, // LED (PIN_LED)
-        peripherals.GPIO4, // heater enable stub (PIN_HEATER)
-        peripherals.GPIO5, // base pump enable stub (PIN_BASE)
-        peripherals.GPIO6, // O2 valve enable stub (PIN_VALVE)
-        peripherals.GPIO7, // agitator enable stub (PIN_AGITATOR)
+        peripherals.GPIO8,  // LED (PIN_LED)
+        peripherals.GPIO5,  // heater PWM (PIN_HEATER)
+        peripherals.GPIO6,  // base pump PWM (PIN_BASE)
+        peripherals.GPIO7,  // O2 valve PWM (PIN_VALVE)
+        peripherals.GPIO10, // agitator PWM (PIN_AGITATOR)
+        peripherals.GPIO0,  // T ADC1_CH0 (PIN_T)
+        peripherals.GPIO1,  // pH ADC1_CH1 (PIN_PH)
+        peripherals.GPIO2,  // DO ADC1_CH2 (PIN_DO)
+        peripherals.GPIO3,  // OD ADC1_CH3 (PIN_OD)
+        peripherals.GPIO4,  // P ADC1_CH4 (PIN_P)
+        #[cfg(feature = "esp32c6")]
+        peripherals.GPIO18, // RPM tach PCNT (PIN_RPM_TACH)
+        peripherals.ADC1,
+        #[cfg(feature = "esp32c6")]
+        peripherals.PCNT,
+        &pwm_timer,
         peripherals.TIMG0, // watchdog timer group
     );
     board.feed_watchdog();
 
-    // Read table bytes (flash-linked default; swap TableSource for UART/flash).
+    // Load table bytes (flash-linked default; swap TableSource for a signed
+    // pull/flash loader later). TableStore decodes + validates fail-closed.
     let mut table_source = EmbeddedTable;
     let table_bytes = table_source.table_bytes();
-    let table = match Table::decode(table_bytes) {
-        Ok(t) => t,
-        Err(e) => {
-            println!("qsl: bad QRUL table: {}", e);
+    let mut tables = TableStore::new();
+    if let Err(e) = tables.load_builtin(table_bytes) {
+        println!("qsl: bad QRUL table: {}", e);
+        esp_hal::system::software_reset()
+    }
+    let table: &Table = match tables.table() {
+        Some(t) => t,
+        None => {
+            println!("qsl: no QRUL table");
             esp_hal::system::software_reset()
         }
     };
-    if let Err(e) = table.validate() {
-        println!("qsl: invalid QRUL table: {}", e);
-        esp_hal::system::software_reset()
-    }
     println!(
-        "qsl: QRUL v{} loaded, {} rules, pins LED={} H={} B={} V={} A={}",
+        "qsl: QRUL v{} loaded, {} rules; pins LED={} HEATER={} BASE={} VALVE={} AGIT={} T={} PH={} DO={} OD={} P={} TACH={}",
         table.version(),
         table.len(),
         PIN_LED,
         PIN_HEATER,
         PIN_BASE,
         PIN_VALVE,
-        PIN_AGITATOR
+        PIN_AGITATOR,
+        PIN_T,
+        PIN_PH,
+        PIN_DO,
+        PIN_OD,
+        PIN_P,
+        PIN_RPM_TACH
     );
+
+    // Sealed UDP link: attach a real transport + derived session keys after
+    // the PQ handshake. Until then HB stays missing/None and no heartbeat is
+    // sent; the heartbeat LED/chaff/table pull hooks are ready in
+    // qslims-node. `NowMs` is the monotonic control clock used for HB/RTT.
+    let mut link: Option<NodeLink> = None;
+    let mut link_transport = NullTransport;
+    let mut now_ms: u64 = 0;
 
     let mut readings = Readings::new();
     let mut acts = Actuators::new();
@@ -102,9 +147,21 @@ fn main() -> ! {
         // Watchdog first, then do work; fed again before the blocking delay.
         board.feed_watchdog();
 
+        if let Some(l) = link.as_mut() {
+            l.tick(&mut link_transport, now_ms);
+        }
+
         readings.clear_all();
         for sensor in SENSOR_ORDER {
-            if let Some(value) = board.read_sensor(sensor) {
+            let value = if sensor == Sensor::Hb {
+                // HB = fixed-point ×100 seconds since last authenticated ack;
+                // missing (None) until the sealed-UDP link is attached and has
+                // received an authenticated PHeartbeatAck.
+                link.as_ref().and_then(|l| l.heartbeat_lost(now_ms))
+            } else {
+                board.read_sensor(sensor)
+            };
+            if let Some(value) = value {
                 readings.set(sensor, value);
             }
         }
@@ -118,7 +175,7 @@ fn main() -> ! {
             safe_latched = true;
         }
         if safe_latched {
-            // De-energise all actuators; discard any pending changes.
+            // De-energise all actuators (all LEDC duties 0%); discard changes.
             acts = Actuators::new();
             board.write_actuators(&acts, true);
         } else {
@@ -145,5 +202,6 @@ fn main() -> ! {
 
         board.feed_watchdog();
         board.delay_ms(TICK_MS);
+        now_ms = now_ms.wrapping_add(TICK_MS as u64);
     }
 }

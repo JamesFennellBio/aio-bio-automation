@@ -8,9 +8,10 @@
 //	qslims-server nodes  -dir D
 //	qslims-server sci add -dir D NAME (-key HEX | -keyout FILE) | list | rm
 //	qslims-server rules  -dir D
-//	qslims-server ping   -bundle NAME.join.json -key node.key [-for 5s]   (join as that node, report)
+//	qslims-server ping   -bundle NAME.join.json -key node.key [-for 5s] [-admin OP -arg X]
+//	                     (join as that node, report; admin OP = nodes|revoke|reload)
 //	qslims-server run    -dir D [-listen :7443] [-udp :7444] [-upstream URL]
-//	                     [-hb 1s] [-timeout 10s] [-chaff 30] [-require-pq]
+//	                     [-hb 1s] [-timeout 10s] [-chaff 30] [-require-pq] [-admin NODE]
 //
 // every server event (joins, refusals, faults, enrolments) goes into the
 // server's own ledger, sealed to the eon's PK_EON (DIR/eon/eon-N.public.json,
@@ -360,18 +361,20 @@ func cmdNodes(args []string) error {
 	return tw.Flush()
 }
 
-func serverLedger(dir string, insecure bool) (*ledger.Ledger, string, error) {
+func serverLedger(dir string, insecure bool) (*ledger.Ledger, string, uint32, error) {
 	m, mp, err := eon.Newest(filepath.Join(dir, "eon"))
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	var pk *hybrid.PublicKey
 	var desc string
+	var eonNum uint32
 	switch {
 	case m != nil:
 		if pk, err = m.PK(); err != nil {
-			return nil, "", err
+			return nil, "", 0, err
 		}
+		eonNum = m.Eon
 		desc = fmt.Sprintf("sealed to EON %d %q (%s)", m.Eon, m.Name, filepath.Base(mp))
 	case insecure:
 		p := filepath.Join(dir, "DEV-ONLY-INSECURE-server-eon.seed")
@@ -382,21 +385,21 @@ func serverLedger(dir string, insecure bool) (*ledger.Ledger, string, error) {
 			err = os.WriteFile(p, seed, 0o600)
 		}
 		if err != nil {
-			return nil, "", err
+			return nil, "", 0, err
 		}
 		sk, err := hybrid.FromSeed(seed)
 		if err != nil {
-			return nil, "", err
+			return nil, "", 0, err
 		}
 		pk = sk.Public()
 		desc = "sealed to a DEV-ONLY eon key stored next to it (NOT SECURE)"
 	default:
-		return nil, "", fmt.Errorf("no eon manifest in %s: run the Eon Ceremony on the Altar and copy eon-N.public.json there (or -insecure-dev-eon for a bench test)", filepath.Join(dir, "eon"))
+		return nil, "", 0, fmt.Errorf("no eon manifest in %s: run the Eon Ceremony on the Altar and copy eon-N.public.json there (or -insecure-dev-eon for a bench test)", filepath.Join(dir, "eon"))
 	}
 	recipients := []*hybrid.PublicKey{pk}
 	sci, err := server.ScientistKeys(dir)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	recipients = append(recipients, sci...)
 	if len(sci) > 0 {
@@ -404,12 +407,12 @@ func serverLedger(dir string, insecure bool) (*ledger.Ledger, string, error) {
 	}
 	l, err := ledger.Open(filepath.Join(dir, "ledger"), recipients...)
 	if err != nil {
-		return nil, "", err
+		return nil, "", 0, err
 	}
 	if r := l.Recovered(); r != "" {
 		desc += " · " + r
 	}
-	return l, desc, nil
+	return l, desc, eonNum, nil
 }
 
 func cmdRun(args []string) error {
@@ -423,6 +426,7 @@ func cmdRun(args []string) error {
 	chaff := fs.Uint("chaff", 30, "share of all datagrams that are chaff, percent (0–90)")
 	quorum := fs.Int("quorum", 0, "opnode co-signatures a canonical-MMR checkpoint needs (0 = all online nodes)")
 	reqPQ := fs.Bool("require-pq", false, "refuse nodes whose signatures lack ML-DSA-65")
+	admin := fs.String("admin", "", "enrolled node NAME allowed signed admin ops over the control channel")
 	insecure := fs.Bool("insecure-dev-eon", false, "no eon manifest: seal the server ledger to a dev key (bench only)")
 	ringCap := fs.Int64("ring-cap", ring.DefaultCapacity, "blind PK_EON log ring capacity in bytes (0 disables)")
 	ringSeg := fs.Int64("ring-seg", ring.DefaultSegmentSize, "ring segment size in bytes")
@@ -435,7 +439,7 @@ func cmdRun(args []string) error {
 	if *quorum < 0 {
 		return errors.New("-quorum must be >= 0 (0 = all online nodes)")
 	}
-	led, ldesc, err := serverLedger(*dir, *insecure)
+	led, ldesc, eonNum, err := serverLedger(*dir, *insecure)
 	if err != nil {
 		return err
 	}
@@ -490,7 +494,8 @@ func cmdRun(args []string) error {
 		logf("⛰#%-6d %-12s %s", r.Seq, kind, text)
 	}
 	s, err := open(*dir, server.Config{UDPPort: uint16(pc.LocalAddr().(*net.UDPAddr).Port),
-		Heartbeat: *hb, Timeout: *timeout, ChaffPct: uint8(*chaff), Quorum: *quorum, RequirePQ: *reqPQ, Event: event, Log: logf})
+		Heartbeat: *hb, Timeout: *timeout, ChaffPct: uint8(*chaff), Quorum: *quorum, RequirePQ: *reqPQ,
+		Eon: eonNum, Admin: *admin, Event: event, Log: logf})
 	if err != nil {
 		return err
 	}
@@ -511,6 +516,7 @@ func cmdRun(args []string) error {
 	fmt.Printf("║ udp     %s · %d-byte sealed datagrams · chaff %d%% · hb %s · FAULT after %s\n",
 		pc.LocalAddr(), transport.DatagramSize, *chaff, *hb, *timeout)
 	fmt.Printf("║ ledger  %d entries · %s\n", led.Len(), ldesc)
+	fmt.Printf("║ eon#    %d · admin node %q\n", eonNum, *admin)
 	cp := s.Checkpoint()
 	qstr := fmt.Sprintf("%d", *quorum)
 	if *quorum == 0 {
@@ -584,6 +590,8 @@ func cmdPing(args []string) error {
 	bp := fs.String("bundle", "", "join bundle")
 	kp := fs.String("key", "", "the node's key file (from enroll -keyout)")
 	dur := fs.Duration("for", 5*time.Second, "how long to stay connected")
+	adminOp := fs.String("admin", "", "issue signed admin op over the control channel: nodes|revoke|reload")
+	adminArg := fs.String("arg", "", "argument for -admin (node name for revoke)")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -602,8 +610,8 @@ func cmdPing(args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("joined %s as %s in %s\n  %v · server identity ML-DSA %v\n  udp: hb %s · chaff %d%% · FAULT after %s\n",
-		b.Server, b.Node, time.Since(t0).Round(time.Millisecond), l.TLS, l.PQSig, l.Params.Heartbeat, l.Params.ChaffPct, l.Params.Timeout)
+	fmt.Printf("joined %s as %s in %s\n  %v · server identity ML-DSA %v\n  eon# %d · epoch# %d\n  udp: hb %s · chaff %d%% · FAULT after %s\n",
+		b.Server, b.Node, time.Since(t0).Round(time.Millisecond), l.TLS, l.PQSig, l.Eon, l.Epoch, l.Params.Heartbeat, l.Params.ChaffPct, l.Params.Timeout)
 	l.Run(ctx)
 	rtt, _ := l.RTT()
 	fmt.Printf("  sent %d heartbeats + %d chaff · got %d acks + %d chaff · %d bad · rtt %s\n",
@@ -617,6 +625,13 @@ func cmdPing(args []string) error {
 	if cp, err := l.Checkpoint(); err == nil {
 		fmt.Printf("  canonical MMR %d leaves root %s co-signed %d/%d (agreed %v)\n",
 			cp.Leaves, cp.Root, len(cp.Cosigners), cp.Quorum, cp.Agreed)
+	}
+	if *adminOp != "" {
+		body, err := l.Admin(*adminOp, *adminArg)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("  admin %s: %s\n", *adminOp, body)
 	}
 	return l.Close()
 }

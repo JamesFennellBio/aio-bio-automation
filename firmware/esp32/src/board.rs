@@ -1,55 +1,66 @@
-//! Hardware abstraction for the Q-SLIMS node.
+//! Hardware abstraction for the Q-SLIMS ESP32-C6/C3 node.
 //!
 //! Everything chip/sensor/actuator specific lives behind [`Board`]. The main
 //! loop only knows about QRUL readings and actuators, so a different carrier
 //! board (or a test harness) can swap in another implementation without
 //! touching the rule VM or safety logic.
 //!
-//! # Pin map assumptions (ESP32-C6-DevKitC-1 / ESP32-C3-DevKitM-1 class boards)
+//! # Pin map (ESP32-C6-DevKitC-1 / ESP32-C3-DevKitM-1 class boards)
 //!
-//! | Function                    | GPIO | Notes |
-//! |-----------------------------|------|-------|
-//! | Heartbeat LED               | 8    | Onboard LED on common C6/C3 devkits. Some C6 boards fit a WS2812 on GPIO8; use an external LED if yours does. Active high. |
-//! | Heater enable (stub)        | 4    | Logic-level stand-in for heater.duty. A production board drives a MOSFET/SSR here (PWM later); stub is on when duty > 0. |
-//! | Base pump enable (stub)     | 5    | Logic-level stand-in for pump.base; on when duty > 0. |
-//! | O₂ valve enable (stub)      | 6    | Logic-level stand-in for valve.o2; on when duty > 0. |
-//! | Agitator enable (stub)      | 7    | Logic-level stand-in for agitator.rpm; on when rpm > 0. |
-//! | Sensor bus (to be wired)    | 10/11| Reserved for I²C/SPI ADC front-end: T, pH, DO, OD, P. Not instantiated by this stub. |
-//! | Heartbeat link (to be wired)| —    | HB (seconds since last server heartbeat); software timer once the link exists. Stubbed as missing. |
+//! | Function              | GPIO | Peripheral / notes |
+//! |-----------------------|------|--------------------|
+//! | T (temperature)       | 0    | ADC1_CH0, `AdcCalCurve` calibration, `_11dB` |
+//! | pH                    | 1    | ADC1_CH1 |
+//! | DO (dissolved oxygen) | 2    | ADC1_CH2 |
+//! | OD (optical density)  | 3    | ADC1_CH3 |
+//! | P (pressure)          | 4    | ADC1_CH4 |
+//! | Heater PWM            | 5    | LEDC LowSpeed channel 0, 1 kHz |
+//! | Base pump PWM         | 6    | LEDC LowSpeed channel 1, 1 kHz |
+//! | O₂ valve PWM          | 7    | LEDC LowSpeed channel 2, 1 kHz |
+//! | Heartbeat LED         | 8    | GPIO output, active high |
+//! | Agitator PWM          | 10   | LEDC LowSpeed channel 3, 1 kHz |
+//! | RPM tachometer input  | 18   | PCNT unit 0 channel 0, rising edges, pull-up |
 //!
-//! No GPIO is driven high at boot. `SAFE_STATE` forces all four actuator
-//! outputs low regardless of the actuator table. The heartbeat LED keeps
-//! blinking in SAFE_STATE to show the MCU/watchdog is alive.
+//! `HB` (seconds since last server heartbeat) is owned by the node-side link
+//! client in `main.rs`: until an authenticated `PHeartbeatAck` arrives (or
+//! while no network transport is attached) the reading is missing (`None`),
+//! so HB-based rules do not fire. [`EspBoard::read_sensor`] returns `None`
+//! for `Sensor::Hb`.
 //!
-//! The sensor/actuator drivers here are deliberately stubs: `read_sensor`
-//! returns `None` (missing reading → rules never fire), and actuator writes
-//! are on/off enables rather than calibrated PWM. The QRUL VM itself is fully
-//! functional; hook real ADC/PWM drivers up in this module.
+//! All four LEDC channels are configured at 0% duty at boot. `SAFE_STATE`
+//! forces every actuator duty to 0% regardless of the actuator table; the
+//! heartbeat LED keeps blinking to show the MCU/watchdog is alive.
 
 use esp_hal::{
+    analog::adc::{Adc, AdcCalCurve, AdcCalScheme, AdcChannel, AdcConfig, AdcPin, Attenuation},
     delay::Delay,
-    gpio::{Level, Output, OutputConfig, OutputPin},
-    peripherals::TIMG0,
-    time::Duration,
+    gpio::{DriveMode, Level, Output, OutputConfig, OutputPin},
+    ledc::{
+        channel::{self, Channel, ChannelHW, ChannelIFace},
+        timer::{self, LSClockSource, Timer, TimerIFace},
+        LSGlobalClkSource, Ledc, LowSpeed,
+    },
+    peripherals::{ADC1, TIMG0},
+    time::{Duration, Rate},
     timer::timg::{MwdtStage, TimerGroup},
+    Blocking,
 };
-use qrul::{Act, Actuators, Sensor};
+#[cfg(feature = "esp32c6")]
+use esp_hal::{
+    gpio::{Input, InputConfig, Pull},
+    pcnt::{
+        channel::{CtrlMode, EdgeMode},
+        Pcnt,
+    },
+    peripherals::PCNT,
+};
+use qrul::{Actuators, Sensor};
+use qslims_node::hardware;
 
-/// Heartbeat LED pin (see module docs).
-#[allow(dead_code)]
-pub const PIN_LED: u8 = 8;
-/// Heater enable stand-in pin.
-#[allow(dead_code)]
-pub const PIN_HEATER: u8 = 4;
-/// Base pump enable stand-in pin.
-#[allow(dead_code)]
-pub const PIN_BASE: u8 = 5;
-/// O₂ valve enable stand-in pin.
-#[allow(dead_code)]
-pub const PIN_VALVE: u8 = 6;
-/// Agitator enable stand-in pin.
-#[allow(dead_code)]
-pub const PIN_AGITATOR: u8 = 7;
+pub use qslims_node::hardware::{
+    PIN_AGITATOR, PIN_BASE, PIN_DO, PIN_HEATER, PIN_LED, PIN_OD, PIN_P, PIN_PH, PIN_RPM_TACH,
+    PIN_T, PIN_VALVE,
+};
 
 /// Main-loop watchdog timeout. The loop feeds it twice per 100 ms tick; if
 /// the loop hangs or panics (panic handler resets), hardware resets the chip
@@ -79,23 +90,62 @@ pub trait Board {
 /// ESP32-C6/C3 implementation of [`Board`].
 pub struct EspBoard<'d> {
     led: Output<'d>,
-    heater: Output<'d>,
-    base: Output<'d>,
-    valve: Output<'d>,
-    agitator: Output<'d>,
+    heater: Channel<'d, LowSpeed>,
+    base: Channel<'d, LowSpeed>,
+    valve: Channel<'d, LowSpeed>,
+    agitator: Channel<'d, LowSpeed>,
+    adc: Adc<'d, ADC1<'d>, Blocking>,
+    t_pin: AdcPin<esp_hal::peripherals::GPIO0<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
+    ph_pin: AdcPin<esp_hal::peripherals::GPIO1<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
+    do_pin: AdcPin<esp_hal::peripherals::GPIO2<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
+    od_pin: AdcPin<esp_hal::peripherals::GPIO3<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
+    p_pin: AdcPin<esp_hal::peripherals::GPIO4<'d>, ADC1<'d>, AdcCalCurve<ADC1<'d>>>,
+    #[cfg(feature = "esp32c6")]
+    _tach_pin: Input<'d>,
+    #[cfg(feature = "esp32c6")]
+    pcnt: Pcnt<'d>,
+    #[cfg(feature = "esp32c6")]
+    tach_ticks: u32,
+    #[cfg(feature = "esp32c6")]
+    tach_last_count: i16,
+    #[cfg(feature = "esp32c6")]
+    rpm_fixed: Option<i32>,
     timg0: TimerGroup<'d, TIMG0<'d>>,
     delay: Delay,
 }
 
+fn configure_pwm<'d>(channel: &mut Channel<'d, LowSpeed>, timer: &'d Timer<'d, LowSpeed>) {
+    let cfg = channel::config::Config {
+        timer,
+        duty_pct: 0,
+        drive_mode: DriveMode::PushPull,
+    };
+    if channel.configure(cfg).is_err() {
+        // Panic handler resets the MCU; outputs return to low boot state.
+        esp_hal::system::software_reset();
+    }
+}
+
 impl<'d> EspBoard<'d> {
-    /// Build the board from the pins listed in the module pin map plus TIMG0
-    /// (used for the main watchdog). All outputs start low.
+    /// Build the board from the pins in the module pin map, ADC1, PCNT,
+    /// TIMG0 (main watchdog) and the configured 1 kHz LEDC timer. All outputs
+    /// start at 0% duty / low.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         led_pin: impl OutputPin + 'd,
         heater_pin: impl OutputPin + 'd,
         base_pin: impl OutputPin + 'd,
         valve_pin: impl OutputPin + 'd,
         agitator_pin: impl OutputPin + 'd,
+        t_pin: esp_hal::peripherals::GPIO0<'d>,
+        ph_pin: esp_hal::peripherals::GPIO1<'d>,
+        do_pin: esp_hal::peripherals::GPIO2<'d>,
+        od_pin: esp_hal::peripherals::GPIO3<'d>,
+        p_pin: esp_hal::peripherals::GPIO4<'d>,
+        #[cfg(feature = "esp32c6")] tach_pin: esp_hal::peripherals::GPIO18<'d>,
+        adc1: ADC1<'d>,
+        #[cfg(feature = "esp32c6")] pcnt_peripheral: PCNT<'d>,
+        pwm_timer: &'d Timer<'d, LowSpeed>,
         timg0_peripheral: TIMG0<'d>,
     ) -> Self {
         let mut timg0 = TimerGroup::new(timg0_peripheral);
@@ -105,43 +155,163 @@ impl<'d> EspBoard<'d> {
         );
         timg0.wdt.enable();
 
+        // LEDC PWM outputs, all configured at 0% duty.
+        let mut heater = Channel::new(channel::Number::Channel0, heater_pin);
+        configure_pwm(&mut heater, pwm_timer);
+        let mut base = Channel::new(channel::Number::Channel1, base_pin);
+        configure_pwm(&mut base, pwm_timer);
+        let mut valve = Channel::new(channel::Number::Channel2, valve_pin);
+        configure_pwm(&mut valve, pwm_timer);
+        let mut agitator = Channel::new(channel::Number::Channel3, agitator_pin);
+        configure_pwm(&mut agitator, pwm_timer);
+
+        // ADC1 channels with eFuse curve calibration (read_oneshot returns mV).
+        let mut adc_config = AdcConfig::new();
+        let mut t_pin =
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(t_pin, Attenuation::_11dB);
+        let mut ph_pin =
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(ph_pin, Attenuation::_11dB);
+        let mut do_pin =
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(do_pin, Attenuation::_11dB);
+        let mut od_pin =
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(od_pin, Attenuation::_11dB);
+        let mut p_pin =
+            adc_config.enable_pin_with_cal::<_, AdcCalCurve<ADC1<'d>>>(p_pin, Attenuation::_11dB);
+        let adc = Adc::new(adc1, adc_config);
+        // Keep the pin bindings alive inside the struct (they are used by
+        // `read_sensor` through the fields below).
+        let _ = (
+            &mut t_pin,
+            &mut ph_pin,
+            &mut do_pin,
+            &mut od_pin,
+            &mut p_pin,
+        );
+
+        // PCNT unit 0 channel 0: count rising edges on the tach input.
+        // ESP32-C3 has no PCNT driver in esp-hal 1.2.3, so RPM is unavailable
+        // on C3 (kept `None`; documented in README).
+        #[cfg(feature = "esp32c6")]
+        let (tach_pin, pcnt) = {
+            let pcnt = Pcnt::new(pcnt_peripheral);
+            let _ = pcnt.unit0.set_high_limit(None);
+            let _ = pcnt.unit0.set_low_limit(None);
+            let _ = pcnt.unit0.set_filter(Some(1023));
+            pcnt.unit0
+                .channel0
+                .set_ctrl_mode(CtrlMode::Keep, CtrlMode::Keep);
+            pcnt.unit0
+                .channel0
+                .set_input_mode(EdgeMode::Hold, EdgeMode::Increment);
+            let tach_pin = Input::new(tach_pin, InputConfig::default().with_pull(Pull::Up));
+            let tach_signal = tach_pin.peripheral_input();
+            pcnt.unit0.channel0.set_edge_signal(tach_signal);
+            pcnt.unit0.clear();
+            pcnt.unit0.resume();
+            (tach_pin, pcnt)
+        };
+
         Self {
             led: Output::new(led_pin, Level::Low, OutputConfig::default()),
-            heater: Output::new(heater_pin, Level::Low, OutputConfig::default()),
-            base: Output::new(base_pin, Level::Low, OutputConfig::default()),
-            valve: Output::new(valve_pin, Level::Low, OutputConfig::default()),
-            agitator: Output::new(agitator_pin, Level::Low, OutputConfig::default()),
+            heater,
+            base,
+            valve,
+            agitator,
+            adc,
+            t_pin,
+            ph_pin,
+            do_pin,
+            od_pin,
+            p_pin,
+            #[cfg(feature = "esp32c6")]
+            _tach_pin: tach_pin,
+            #[cfg(feature = "esp32c6")]
+            pcnt,
+            #[cfg(feature = "esp32c6")]
+            tach_ticks: 0,
+            #[cfg(feature = "esp32c6")]
+            tach_last_count: 0,
+            #[cfg(feature = "esp32c6")]
+            rpm_fixed: None,
             timg0,
             delay: Delay::new(),
         }
     }
+
+    fn sample_adc_mv<PIN, CS>(
+        adc: &mut Adc<'d, ADC1<'d>, Blocking>,
+        pin: &mut AdcPin<PIN, ADC1<'d>, CS>,
+    ) -> Option<u16>
+    where
+        PIN: AdcChannel,
+        CS: AdcCalScheme<ADC1<'d>>,
+    {
+        let mut spins = 0u32;
+        loop {
+            match adc.read_oneshot(pin) {
+                Ok(v) => return Some(v),
+                Err(_) => {
+                    spins += 1;
+                    if spins > 50_000 {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "esp32c6")]
+    fn sample_rpm(&mut self) -> Option<i32> {
+        self.tach_ticks = self.tach_ticks.saturating_add(1);
+        if self.tach_ticks >= hardware::TACH_WINDOW_TICKS {
+            let current = self.pcnt.unit0.counter.get();
+            let delta = current.wrapping_sub(self.tach_last_count) as i32;
+            self.tach_last_count = current;
+            self.tach_ticks = 0;
+            self.rpm_fixed = Some(hardware::rpm_from_window(delta.max(0)));
+        }
+        self.rpm_fixed
+    }
+
+    #[cfg(not(feature = "esp32c6"))]
+    fn sample_rpm(&mut self) -> Option<i32> {
+        // ESP32-C3 has no PCNT peripheral driver; RPM reading stays missing.
+        None
+    }
 }
 
-fn drive(out: &mut Output<'_>, active: bool) {
-    if active {
-        out.set_high();
-    } else {
-        out.set_low();
+fn set_pwm_duty(ch: &Channel<'_, LowSpeed>, pct: u8) {
+    if ch.set_duty(pct.min(100)).is_err() {
+        // Any driver error fails closed to 0% duty.
+        ch.set_duty_hw(0);
     }
 }
 
 impl Board for EspBoard<'_> {
-    fn read_sensor(&mut self, _sensor: Sensor) -> Option<i32> {
-        // Stub: no ADC front-end is fitted on the bare devkit. Wire the real
-        // T/pH/DO/OD/P ADC (e.g. I²C ADS1115 or SPI ADC) here, returning
-        // fixed-point ×100 values, and derive HB from the last server
-        // heartbeat. Returning None keeps the rule VM fail-safe (no data = no
-        // condition hits).
-        None
+    fn read_sensor(&mut self, sensor: Sensor) -> Option<i32> {
+        match sensor {
+            Sensor::Rpm => self.sample_rpm(),
+            Sensor::Hb => None, // driven by the authenticated link in main.rs
+            Sensor::T => Self::sample_adc_mv(&mut self.adc, &mut self.t_pin)
+                .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            Sensor::Ph => Self::sample_adc_mv(&mut self.adc, &mut self.ph_pin)
+                .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            Sensor::Do => Self::sample_adc_mv(&mut self.adc, &mut self.do_pin)
+                .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            Sensor::Od => Self::sample_adc_mv(&mut self.adc, &mut self.od_pin)
+                .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+            Sensor::P => Self::sample_adc_mv(&mut self.adc, &mut self.p_pin)
+                .and_then(|mv| hardware::adc_mv_to_fixed(sensor, mv)),
+        }
     }
 
     fn write_actuators(&mut self, acts: &Actuators, safe_state: bool) {
-        // Stub outputs: logic-level enables; SAFE_STATE de-energises all.
-        let safe = safe_state;
-        drive(&mut self.heater, !safe && acts.get(Act::Heater) > 0);
-        drive(&mut self.base, !safe && acts.get(Act::Base) > 0);
-        drive(&mut self.valve, !safe && acts.get(Act::Valve) > 0);
-        drive(&mut self.agitator, !safe && acts.get(Act::Agitator) > 0);
+        // SAFE_STATE forces all four LEDC channels to 0% duty.
+        let duties = hardware::actuator_duties(acts, safe_state);
+        set_pwm_duty(&self.heater, duties[0]);
+        set_pwm_duty(&self.base, duties[1]);
+        set_pwm_duty(&self.valve, duties[2]);
+        set_pwm_duty(&self.agitator, duties[3]);
     }
 
     fn heartbeat(&mut self) {
@@ -155,4 +325,25 @@ impl Board for EspBoard<'_> {
     fn delay_ms(&mut self, ms: u32) {
         self.delay.delay_millis(ms);
     }
+}
+
+/// Ensure the LEDC timer configuration helper is available to main.
+pub fn configure_pwm_timer(timer: &mut Timer<'_, LowSpeed>) -> Result<(), timer::Error> {
+    timer.configure(timer::config::Config {
+        duty: timer::config::Duty::Duty10Bit,
+        clock_source: LSClockSource::APBClk,
+        frequency: Rate::from_khz(hardware::PWM_FREQ_HZ / 1_000),
+    })
+}
+
+/// Create and configure the LEDC timer 0 for the four actuator channels.
+pub fn init_pwm_timer<'d>(ledc: &Ledc<'d>) -> Result<Timer<'d, LowSpeed>, timer::Error> {
+    let mut timer = ledc.timer::<LowSpeed>(timer::Number::Timer0);
+    configure_pwm_timer(&mut timer)?;
+    Ok(timer)
+}
+
+/// Set the global LEDC clock source (must be called before init_pwm_timer).
+pub fn set_ledc_clock(ledc: &mut Ledc<'_>) {
+    ledc.set_global_slow_clock(LSGlobalClkSource::APBClk);
 }

@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 qrul = { path = "../qrul" }
+qslims-node = { path = "../node" }
 
 # Pinned to the last stable esp-hal line that builds on Rust 1.99.1.
 # (esp-hal 1.3.x raised its MSRV to Rust 1.100.) No espup is needed.

@@ -104,12 +104,27 @@ type Model struct {
 	hsRun            int
 	hsCfgOverride    *haystack.Config // tests only: tiny config
 
-	docCache map[string]docPrev // rendered previews, keyed by content hash
-	secret   *secretPrompt      // masked passphrase entry
-	reveal   string             // a generated passphrase, shown once
-	busy     string             // a KDF is running in the background
-	diceEx   string             // settings: example passphrase (never stored)
-	diceExN  int
+	// haystack recovery (R2-2)
+	hsRecover              bool
+	rcStep                 int
+	rcDir, rcNeedle, rcPIN string
+	rcOut, rcErr, rcFP     string
+	rcSecret               []byte
+	rcDrive                *haystack.Drive
+	rcProgress             hsProgressState
+	rcJob                  *rcJob
+	rcCancel               func()
+	rcRun                  int
+
+	docCache    map[string]docPrev // rendered previews, keyed by content hash
+	secret      *secretPrompt      // masked passphrase entry
+	reveal      string             // a generated passphrase, shown once
+	revealTitle string
+	revealHead  string
+	revealNote  string
+	busy        string // a KDF is running in the background
+	diceEx      string // settings: example passphrase (never stored)
+	diceExN     int
 }
 
 type tickMsg time.Time
@@ -201,6 +216,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case hsDoneMsg:
 		return m, m.hsDone(msg)
+	case rcDoneMsg:
+		return m, m.rcDone(msg)
 	case tea.MouseMsg:
 		return m, m.mouse(msg)
 	case tea.KeyMsg:
@@ -255,6 +272,7 @@ func (m *Model) key(k string) tea.Cmd {
 	if m.reveal != "" && m.busy == "" {
 		if k == "enter" {
 			m.reveal = "" // strings can't be wiped in Go; dropping the only reference is the best we get
+			m.revealTitle, m.revealHead, m.revealNote = "", "", ""
 			m.say("good. keep it somewhere that isn't this computer.")
 		}
 		return nil
@@ -281,7 +299,7 @@ func (m *Model) key(k string) tea.Cmd {
 	if strings.HasPrefix(k, "f") && len(k) >= 2 {
 		if n, err := strconv.Atoi(k[1:]); err == nil {
 			switch {
-			case n >= 1 && n <= nTabs:
+			case n >= 1 && n <= 8: // F1–F8 views; SETTINGS stays on Tab / :settings
 				m.setTab(n - 1)
 				return nil
 			case n == 9:
@@ -371,7 +389,7 @@ func (m *Model) do(a string) tea.Cmd {
 		m.cmdOn, m.cmdBuf = true, ""
 	case a == "search":
 		m.cmdOn, m.cmdBuf = true, "/"
-	case strings.HasPrefix(a, "file:"), strings.HasPrefix(a, "rule:"), strings.HasPrefix(a, "reactor:"), strings.HasPrefix(a, "slot:"):
+	case strings.HasPrefix(a, "file:"), strings.HasPrefix(a, "rule:"), strings.HasPrefix(a, "reactor:"), strings.HasPrefix(a, "slot:"), strings.HasPrefix(a, "haystack:"):
 		return m.realAction(a)
 	default:
 		return m.tabAction(a)
@@ -513,6 +531,9 @@ func (m *Model) settingsAction(a string) {
 }
 
 func (m *Model) hsAction(a string) tea.Cmd {
+	if m.hsRecover {
+		return m.rcAction(a)
+	}
 	switch a {
 	case "enter", "right":
 		switch m.hsStep {
@@ -577,6 +598,9 @@ func (m *Model) hsTick() {
 	if m.hsStep == 3 && m.hsJob != nil {
 		m.hsProgress = m.hsJob.snapshot()
 	}
+	if m.hsRecover && m.rcStep == 4 && m.rcJob != nil {
+		m.rcProgress = m.rcJob.snapshot()
+	}
 }
 
 // ── vim command line ────────────────────────────────────────────────────────
@@ -624,7 +648,11 @@ func (m *Model) runCmd(c string) tea.Cmd {
 	if len(f) == 0 {
 		return nil
 	}
-	m.leaf("cmd :" + c)
+	logc := c
+	if f := strings.Fields(c); len(f) > 3 && f[0] == "haystack" && (f[1] == "recover" || f[1] == "rec") {
+		logc = strings.Join(f[:3], " ") + " …" // never log the needle or PIN
+	}
+	m.leaf("cmd :" + logc)
 	if cmd, ok := m.realCmd(f, c); ok {
 		return cmd
 	}

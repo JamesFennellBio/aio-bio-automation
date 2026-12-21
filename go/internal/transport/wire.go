@@ -70,6 +70,8 @@ const (
 	MCoSign     // opnode → server: co-sign a checkpoint (leaves, root)
 	MRulePush   // opnode → server: scientist pushes a signed QRUL rule table
 	MRuleReq    // opnode → server: fetch the current QRUL rule table (empty if none)
+	MAdminReq   // admin node → server: signed admin op (nodes / revoke / reload)
+	MAdmin      // server → admin node: signed admin response
 )
 
 var (
@@ -159,6 +161,7 @@ type Enc struct{ B []byte }
 
 func (e *Enc) U8(v uint8)   { e.B = append(e.B, v) }
 func (e *Enc) U16(v uint16) { e.B = binary.BigEndian.AppendUint16(e.B, v) }
+func (e *Enc) U32(v uint32) { e.B = binary.BigEndian.AppendUint32(e.B, v) }
 func (e *Enc) U64(v uint64) { e.B = binary.BigEndian.AppendUint64(e.B, v) }
 func (e *Enc) Bytes(b []byte) {
 	e.U16(uint16(len(b)))
@@ -192,6 +195,14 @@ func (d *Dec) U16() uint16 {
 	}
 	v := binary.BigEndian.Uint16(d.B)
 	d.B = d.B[2:]
+	return v
+}
+func (d *Dec) U32() uint32 {
+	if !d.need(4) {
+		return 0
+	}
+	v := binary.BigEndian.Uint32(d.B)
+	d.B = d.B[4:]
 	return v
 }
 func (d *Dec) U64() uint64 {

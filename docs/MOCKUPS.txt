@@ -1,9 +1,12 @@
 ═══════════════════════════════════════════════════════════════════════════════
- Q-SLIMS · INTERFACE MOCKUPS                                         phase 0
+ Q-SLIMS · INTERFACE MOCKUPS                              day 3 · round 2
 ═══════════════════════════════════════════════════════════════════════════════
 These are dumped straight from the real renderer at 120×40, colour stripped.
-Reactors are SIMULATED; the ledger/MMR shown is REAL (fresh, so few leaves)
-(regenerate: cd go && QSLIMS_DUMP=1 go test -v -run Dump ./internal/ui).
+Reactors are SIMULATED; the ledger/MMR, rules, files, vault, link, blind ring
+and Haystack drive shown are REAL (fresh temp dirs, so few leaves; timestamps/
+paths come from the dump run).
+(regenerate: cd go && QSLIMS_DUMP=1 QSLIMS_DUMP_W=120 QSLIMS_DUMP_H=40 \
+  go test -v -run '^TestDump$' ./internal/ui)
 To see them live and in colour:  make dev   (or: make mock)
 
  COLOUR (templeos default theme: aged parchment, navy ink, gold leaf)
@@ -19,17 +22,21 @@ To see them live and in colour:  make dev   (or: make mock)
    ┏━┫TITLE┣━┓  thick  = alerts, dialogs, the Eon Ceremony
 
  NAVIGATION
-   header row 1: tabs  " F1 Dashboard │ F2 Reactors │ … "  (click or press)
+   header row 1: tabs  " F1 Dashboard │ F2 Reactors │ … │ 9 Settings " (click or press)
    header row 2: the 5-stage switch, always visible, clickable:
         MODE F9  ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw
    bottom line: "◆ <view>  <keys for THIS view>  │  <global keys>"
 
+ TABS  F1 Dashboard · F2 Reactors · F3 Rules · F4 Files · F5 Ledger · F6 Eon ·
+       F7 Haystack · F8 Link · 9 Settings (Pro: digits 1–9, Boomer: buttons)
+   F1–F8 views · 9 Settings · F9 mode cycle · F10 theme cycle
+
  MODES  (F9 cycles, click the ⟦ … ⟧ selector, or SETTINGS)
-   Boomer        big numbered buttons (header becomes 2×4 buttons), mouse,
+   Boomer        big numbered buttons (header becomes 2×5 grid), mouse,
                  plain words not glyphs, single pane, "ARE YOU SURE?" on quit
    Guided        normal layout + a "➜ NEXT:" line that reads the situation
-   Normal        F1–F8 views, Tab, arrows, [ ] metric
-   Pro           one-key views (d r u f l e h s), ^P command palette,
+   Normal        F1–F8 views, F9 mode, Tab, arrows, [ ] metric
+   Pro           one-key views (1–9), ^P command palette,
                  denser reactor cards (6 metrics instead of 4)
    I UsE vIm bTw hjkl, gg/G, :q :e :mode :theme :colo :ceremony, /search,
                  vim-style status line, no hints, mouse disabled. no mercy.
@@ -42,112 +49,112 @@ To see them live and in colour:  make dev   (or: make mock)
    typewriter, heartbeat blink all frozen)
 
 ━━━ Normal · DASH ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡45.5 ▲3.63╞═╗░
-░║T      37.0 °C  █▅▂▂▃▂▁▁▃▅▆▇▅▆▆▆▆▇▅ ✓          ║║50.02┤                                                             ║░
-░║pH     7.05     ▅▁▁▂▂▅▆▇▇▆█▇▇▇▃▃▄▄▂ ✓          ║║     │                                                             ║▒
-░║DO     45.5 %   ▄▃▄▅▂▁▁▁▂▃▃▃▁▃▄▅▇▇█ ✓          ║║     │                     ⣀⢀⡀                                   ⢀⣀║░
-░║RPM     211 rpm ▆▆▆▅▅▃▄▆▇█▆▄▄▄▃▁▁▁▁ ✓          ║║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌⢠⠖⠋⠉⠙⠦⣄⡀ ╌ ╌ ╌ ╌ ╌ ╌ ⢀⣠⣤⣤⢤⡤⡄⢀⡀ ╌⢀⣠⢶╌ ╌ ⣀⡼╌║░
-░║⚙ rule R7 fired → O₂ valve +5%                 ║║     │             ⢀⣠⠴⠒⠒⠒⠋     ⠉⠙⢦⣀⡀⣀   ⢠⠖⢦⣠⠖⠛⠋   ⠈⠁⠉⠉⠳⢤⡶⠏⠉⠘⠦⣴⠋⠹⠇  ║▒
-░╚═══════════════════════════════════════════════╝║     │          ⣀⣤⣀⡼⠉              ⠉⠉⢳⡤⠶⠏                          ║░
-░╭─┤BR-02 «Caladan»├────────────────────┤◐ IDLE├─╮║38.52┤ ⢀⣀⡀     ⢠⠇⠈⠁                                                ║░
-▒│T      22.5 °C  ▆▅▄▄▄▄▃▅█▆▅▂▂▂▂▃▁▂▁ ·          │║     │⠤⠞ ⠙⠦⠖⢦⡖⠋⠉                                                   ║▒
-▒│pH     6.89     ▇▇█▇▇▆▇▆▆▅▄▄▃▃▃▃▂▁▁ ·          │║     │                                                             ║░
-░│DO     88.1 %   ▇█▇▆▅▅▃▃▆▆▄▄▂▂▃▃▁▂▁ ·          │║     │                                                             ║░
+▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡42.5 ▲0.69╞═╗░
+░║T      37.2 °C  ▄▅▅█▇▇▆▆▇▆▅▅▅▃▃▂▂▁▁ ✓          ║║ 48.2┤                                                             ║░
+░║pH     6.97     ▁▁▄▂▁▂▁▁▃▂▄▆█▇▆▇▄▅▃ ✓          ║║     │                                                             ║▒
+░║DO     42.5 %   ▁▅█▆▆▅▂▁▁▆▆▄▆▅▆▆▄▅▆ ⚠ LOW      ║║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌║░
+░║RPM     217 rpm █▇▇▅▅▄▅▃▂▁▂▁▃▃▁▁▁▁▁ ✓          ║║     │                                  ⣀⢀⣀ ⣀⣠⠤⠖⣆  ⢀⡀   ⣀⡀⡴⠦⣄ ⡤⣤⠤⢤⡤║░
+░║⚙ rule R7 fired → valve.o2 38.8→43.8           ║║     │                             ⢀⡤⢶⡴⠶⠋⠉⠘⠾⠁⠉  ⠈⠹⠞⠛⠓⠛⠒⠶⠃⠉⠁ ⠈⠉⠁    ║▒
+░╚═══════════════════════════════════════════════╝║     │⣀⢰⢦⣀⡀        ⢀⡴⠦⠤⣄ ⢠⣄       ⣀⡼                               ║░
+░╭─┤BR-02 «Caladan»├────────────────────┤◐ IDLE├─╮║37.35┤⠈⠉ ⠉⢳⡤⠴⠛⠦⡄⡴⠚⠙⠚   ⠈⠓⠋⠘⠚⠓⠲⡄ ⢰⠋⠁                                ║░
+▒│T      22.6 °C  █▄▆▆▅▇▆▅▄▇▄▆▄▂▂▁▁▁▁ ·          │║     │         ⠿⠁             ⠙⠶⠋                                  ║▒
+▒│pH     6.91     ▇█▆▇▇▆▆▅▆▆▅▄▂▂▁▁▁▁▂ ·          │║     │                                                             ║░
+░│DO     92.0 %   █▅▃▃▃▁▁▂▃▃▅▃▃▃▂▃▄▂▁ ·          │║     │                                                             ║░
 ░│RPM       0 rpm ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·          │║     │                                                             ║▒
 ░╰───────────────────────────────────────────────╯║     │                                                             ║░
-░╭─┤BR-03 «Giedi»├─────────────────────┤✖ FAULT├─╮║27.02┤                                                             ║░
+░╭─┤BR-03 «Giedi»├─────────────────────┤✖ FAULT├─╮║ 26.5┤                                                             ║░
 ░│heartbeat lost 00:00:41 ♡♡                     │║     └┬───────────┬───────────┬───────────┬───────────┬───────────┬║▒
 ░│R9 → node in SAFE_STATE (heater off, valves sh…│║      −30s                                                      now║░
 ░│last root seen: ba15d936bf9e24dc…              │╚═══════════════════════════════════════════════════════════════════╝░
 ▒╰───────────────────────────────────────────────╯╭─┤⛬ EVENTS├────────────────────────────────────────────────────────╮▒
-▒╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│20:11:56 ⚠ BR-01 DO 43.3% < 45 → valve.o2 65%                  △#16│░
-░│T      29.7 °C  ▆█▇▆▆▅▄▃▃▂▂▁▁▁▁▂▂▂▂ ✓          ││20:11:56 ⚠ BR-01 DO 41.9% < 45 → valve.o2 60%                  △#14│░
-░│pH     6.48     ▅▄▅▆▆▆▅▆▆▇▇█▆▅▆▄▂▃▁ ✓          ││20:11:56 ⚠ BR-01 DO 41.8% < 45 → valve.o2 55%                  △#12│▒
-░│DO     70.9 %   █▆▅▄▄▁▁▃▃▂▅▃▂▂▄▆▅▅▆ ✓          ││20:11:56 ⚠ BR-01 DO 42.9% < 45 → valve.o2 50%                  △#10│░
-░│RPM     193 rpm ▄▆▅▄▁▁▂▄█▆▅▅▅▃▁▁▄▄▅ ✓          ││20:11:56 ⚠ BR-01 DO 43.9% < 45 → valve.o2 45%                   △#8│░
-░╰───────────────────────────────────────────────╯│20:11:56 ⚠ BR-01 DO 42.5% < 45 → valve.o2 40%                   △#6│▒
-░                                                 │20:11:56 ⚠ BR-01 DO 42.0% < 45 → valve.o2 35%                   △#4│░
-░                                                 │20:11:56 ⚿ session open (mock · dev keys)                       △#2│░
-▒                                                 │                                                                   │▒
-▒                                                 │                                                                   │░
+▒╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│18:05:38 ⚠ R7 BR-01 DO 41.48 (DO < 45) → valve.o2 38.8→43.8    △#20│░
+░│T      30.1 °C  █▇▆▆▇▇▆▅▅▅▄▄▄▅▃▁▂▁▁ ✓          ││18:05:38 ⚠ R7 BR-01 DO 42.77 (DO < 45) → valve.o2 34.4→39.4    △#18│░
+░│pH     7.03     ▆█▇▆▆▅▅▅▄▄▃▃▃▂▃▂▁▁▁ ✓          ││18:05:38 ⚠ R9 BR-03 → SAFE_STATE · heater/valve/agitator off   △#16│▒
+░│DO     70.4 %   ▇▇█▇▇▇▆▆▅▄▃▂▂▁▁▂▁▁▁ ✓          ││18:05:38 ⚠ R7 BR-01 DO 40.95 (DO < 45) → valve.o2 30→35        △#14│░
+░│RPM     189 rpm ▇▅▇▆▄▅█▅▆▄▃▁▁▂▄▄▃▃▁ ✓          ││18:05:38 ⚠ R1 BR-01 T 37.72 (T > 37.5) → heater.duty 50→40     △#12│░
+░╰───────────────────────────────────────────────╯│18:05:38 ✎ files: 0 documents in vault 631fc03a · blake3(set…  △#10│▒
+░                                                 │18:05:38 ⌂ vault created via slot 0 (keyfile "dev keyfile (IN…  △#8│░
+░                                                 │18:05:38 ⚙ rule table pushed · 5 rules · 72 B · sha256 361289…  △#6│░
+▒                                                 │18:05:38 § rulebook created: /tmp/TestDump1982645466/002/rule…  △#4│▒
+▒                                                 │18:05:38 ⚿ session open (mock) · sealing to dev eon key (no c…  △#2│░
 ░                                                 │                                                                   │░
 ░                                                 │                                                                   │▒
 ░                                                 ╰───────────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 211rpm ▼ │ BR-02 T 22.5°C ▼ │ BR-02 pH 6.89 ▼ │ BR-02 DO 88.1% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR 40c5…6b19 · 16 leaves · 1 peak · ⛓ local only │ ♥ UDP 15 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off       ║░
+░║◄◄-01 RPM 217rpm ▼ │ BR-02 T 22.6°C ▼ │ BR-02 pH 6.91 ▼ │ BR-02 DO 92.0% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR a37f…3ea2 · 20 leaves · 2 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Dashboard  ↑↓ reactor · ←→ metric · ⏎ open reactor   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit  ▒
+▒ ◆ Dashboard  ↑↓ reactor · ←→ metric · ⏎ open reactor   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme · q …▒
 
 ━━━ Normal · REACTORS ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡NODES╞════════════════╗╭─┤⟪ Temp °C ⟫ BR-01├───────────┤37.0 ▼0.28├─╮╭─┤⟪ pH  ⟫ BR-01├───────────────┤7.04 ▼0.04├─╮░
-░║ ● BR-01 «Arrakis»      ║│38.02┤   ⢀⣀⣀⣀     ⣀⣀                        ││ 7.17┤       ⣀⣀                             │░
-░║ ◐ BR-02 «Caladan»      ║│     │⠒⠋⠉⠉ ⠈⠉⠉⠙⠚⠉⠉⠁⠈⠙⠋⠓⠦⠤⠤⠴⠒⠦⣄⣤⣀            ││     │⠴⠚⠉⠉⠙⠚⠉⠉⠉⠉⠉⠓⠲⣤⣤⣄⣠⠤⣄⣀⣰⠲⠖⢦⣀⣀⣀⢀⣀⣀⣀⣀      │▒
-░║ ✖ BR-03 «Giedi»        ║│     │                         ⠈⠙⠦⠤⣄⡀  ⣀⡀   ││     │                  ⠈⠁      ⠈⠉   ⠈⠙⠋⠓⠲⠤⠖│░
-░║ ● BR-04 «Ix»           ║│36.95┤                              ⠙⠒⠋⠁⠉⠉⠉⠙││6.979┤                                      │░
-░║                        ║│ 36.5┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ││     │                                      │▒
-░║ O₂ valve               ║│36.24┤                                      ││ 6.87┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ │░
-░║ ▒▒▒▒▒▒▒░░░░░░░░░░  45% ║│     └┬──────┬──────┬──────┬──────┬──────┬──││     └┬──────┬──────┬──────┬──────┬──────┬──│░
-▒║                        ║│      −19s                               now││      −19s                               now│▒
-▒║ firmware  qslims-node …║╰────────────────────────────────────────────╯╰────────────────────────────────────────────╯░
-░║ chip      ESP32-C6     ║╭─┤⟪ Diss. O₂ % ⟫ BR-01├────────┤45.0 ▲0.01├─╮╭─┤⟪ Agitator rpm ⟫ BR-01├───────┤225 ▲2.32├─╮░
-░║ rules     table v17 ✓s…║│49.84┤  ⣀ ⢀⡀        ⢀⣀⣀                     ││248.8┤   ⣀⢀⣀⣀ ⣀⡀                            │▒
-░║                        ║│   45┤⠙⠋⠉⠉⠉⠉⠉⠉⠉⠉⠉⠉⠙⠋⠉ ⠈⠳⢤⣀⣠⠖⠒⠶⠒⠦⠖⠒⠲⠖⠲⢤⣠⠴⠶⠦⠤⠴││     │⠙⠚⠉⠉⠉ ⠈⠉⠁⠉⠉⠓⠒⠒⢦⡀ ⢀⡀                   │░
-░║                        ║│     │                               ⠈⠁     ││     │               ⠉⠛⠉⠙⠒⠒⠒⠻⠤⠤⠤⣄    ⣀⡀ ⢀⣀  │░
-░║                        ║│ 35.9┤                                      ││222.6┤                          ⠈⠙⠒⠒⠋⠁⠉⠉⠉⠘⠛⠚│▒
-░║                        ║│     │                                      ││     │                                      │░
-░║                        ║│26.61┤                                      ││205.2┤                                      │░
-▒║                        ║│     └┬──────┬──────┬──────┬──────┬──────┬──││     └┬──────┬──────┬──────┬──────┬──────┬──│▒
-▒║                        ║│      −19s                               now││      −19s                               now│░
-░║                        ║╰────────────────────────────────────────────╯╰────────────────────────────────────────────╯░
-░║                        ║╭─┤⟪ OD₆₀₀  ⟫ BR-01├────────────┤1.23 ▲0.02├─╮╭─┤⟪ Press. kPa ⟫ BR-01├───────┤102.0 ▼0.62├─╮▒
-░║                        ║│1.313┤                                      ││103.5┤                                      │░
-░║                        ║│     │         ⣀⣤⣀⢀⡀⢀⣀   ⣀⣀  ⣀         ⢀⡀   ││     │⢲⡴⠛⠛⠛⠶⠦⠤⠖⠚⠓⠋⠷⠒⠲⠖⠚⠉⠓⠛⢦⣀⣤⣀⡤⢤⡖⠲⣄⣀⡀⣀⣀⣤⣀⣀⣀ │░
-░║                        ║│     │  ⣀⡴⠾⠉⠉⠉⠉⠁ ⠈⠉⠉⠉⠈⠉⠉⠉⠁⠈⠉⠓⠋⠉⠹⢤⣀ ⢀⣤⡴⠒⠋⠉⠙⠲⠤││     │                              ⠉⠁  ⠈⠁⠈⠙│▒
-░║                        ║│1.204┤⠉⠉⠁                        ⠈⠉⠉        ││101.1┤                                      │░
-░║                        ║│     │                                      ││     │                                      │░
-▒║                        ║│     │                                      ││     │                                      │▒
-▒║                        ║│1.095┤                                      ││98.61┤                                      │░
-░║                        ║│     └┬──────┬──────┬──────┬──────┬──────┬──││     └┬──────┬──────┬──────┬──────┬──────┬──│░
-░║                        ║│      −19s                               now││      −19s                               now│▒
-░╚════════════════════════╝╰────────────────────────────────────────────╯╰────────────────────────────────────────────╯░
+▒╔═╡NODES╞════════════════════╗╭─┤⟪ Temp °C ⟫ BR-01├─────────┤37.1 ▼0.56├─╮╭─┤⟪ pH  ⟫ BR-01├─────────────┤7.00 ▼0.02├─╮░
+░║ ● BR-01 «Arrakis»          ║│37.84┤                                    ││7.244┤                                    │░
+░║ ◐ BR-02 «Caladan»          ║│     │    ⣠⢤ ⢀⡀⣀⣀⣀     ⢠⠤⠖⠦⠶⣄⣠⠴⠚⠳⠤⣄⣠⢤⡀    ││     │  ⣀⣀⣀⣀⡀ ⣀⣀⣤⣀⣀⡀                      │▒
+░║ ✖ BR-03 «Giedi»            ║│     │⠲⠏⠛⠉⠁⠈⠉⠉⠉⠉⠉⠉⠉⠉⠛⠉⠉⠉             ⠙⠒⠲⢤⡀││     │⠚⠉⠉⠁  ⠙⠋⠁  ⠈⠁⠉⠉⠉⠛⠉⠉⠳⢤⣀⣀             │░
+░║ ● BR-04 «Ix»               ║│37.01┤                                   ⠉││7.028┤                      ⠈⠙⠚⠳⠖⠒⠚⠙⠶⠒⠲⠤⠤⣄│░
+░║                            ║│     │                                    ││     │                                    │▒
+░║ actuators                  ║│ 36.5┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ││ 6.87┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ │░
+░║ heat ▒▒▒▒▒▒░░░░░░░░░   40% ║│     └┬──────┬──────┬──────┬──────┬──────┬││     └┬──────┬──────┬──────┬──────┬──────┬│░
+▒║ base ░░░░░░░░░░░░░░░    0% ║│      −18s                             now││      −18s                             now│▒
+▒║ O₂   ▒▒▒▒▒░░░░░░░░░░   38% ║╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯░
+░║ rpm  ▒▒░░░░░░░░░░░░░  220  ║╭─┤⟪ Diss. O₂ % ⟫ BR-01├──────┤40.6 ▼1.97├─╮╭─┤⟪ Agitator rpm ⟫ BR-01├─────┤227 ▼9.16├─╮░
+░║ rule R7 fired → valve.o2 3…║│ 48.3┤          ⢀⣀⣀⣀ ⢀⡀  ⣀⣀               ││245.2┤                     ⢀⣀⣀            │▒
+░║                            ║│   45┤⠲⠤⠶⠴⠦⠤⢤⡴⠒⠚⠉ ⠈⠉⠓⠋⠉⠉⠉⠁⠈⠓⠲⢤⣀⣀⣠⣤⣤⠖⠒⠲⢤⣀⣀⡀││     │⠤⢤⣀⣠⠤⠤⠴⠒⠒⠒⠛⠒⠲⠴⠒⠒⠦⠤⠤⠤⠖⠋ ⠈⠉⠛⠉⠓⠒⠒⠦⠖⠒⠦⠤⣄│░
+░║ chip      ESP32-C6 (sim)   ║│     │                                   ⠙││     │                                   ⠈│░
+░║ rules     361289f2 Ed25519 ║│36.19┤                                    ││212.2┤                                    │▒
+░║                            ║│     │                                    ││     │                                    │░
+░║                            ║│28.12┤                                    ││190.2┤                                    │░
+▒║                            ║│     └┬──────┬──────┬──────┬──────┬──────┬││     └┬──────┬──────┬──────┬──────┬──────┬│▒
+▒║                            ║│      −18s                             now││      −18s                             now│░
+░║                            ║╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯░
+░║                            ║╭─┤⟪ OD₆₀₀  ⟫ BR-01├──────────┤1.16 ▼0.04├─╮╭─┤⟪ Press. kPa ⟫ BR-01├─────┤102.0 ▼0.76├─╮▒
+░║                            ║│1.313┤                                    ││103.6┤                            ⢀⣀⡀     │░
+░║                            ║│     │        ⢀⣀⡀   ⣀⡀                    ││     │⣀⣀⡀  ⢀⣀        ⣀ ⣀⡀⢀⡀   ⢀⡴⠒⠚⠉ ⠙⠶⢲⡀  │░
+░║                            ║│     │⣀⣀⣀⡤⠤⠖⠒⠋⠉⠉⠙⠋⠙⠚⠁⠉⠙⠋⠓⢦⣀⡀              ││     │  ⠉⠳⠖⠚⠘⠒⠦⠏⠛⠉⠓⠋⠉⠉⠉⠁⠉⠉⠉⠉⠉⠙⠋        ⠉⠉⠉│▒
+░║                            ║│1.217┤                     ⠉⠛⠉⠹⠤⠴⢦⣀⡀      ││100.7┤                                    │░
+░║                            ║│     │                             ⠉⠉⠳⢤⡤⣄⣀││     │                                    │░
+▒║                            ║│     │                                    ││     │                                    │▒
+▒║                            ║│ 1.12┤                                    ││97.78┤                                    │░
+░║                            ║│     └┬──────┬──────┬──────┬──────┬──────┬││     └┬──────┬──────┬──────┬──────┬──────┬│░
+░║                            ║│      −18s                             now││      −18s                             now│▒
+░╚════════════════════════════╝╰──────────────────────────────────────────╯╰──────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 225rpm ▼ │ BR-02 T 22.7°C ▼ │ BR-02 pH 6.85 ▼ │ BR-02 DO 92.8% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR 8076…5951 · 8 leaves · 1 peak · ⛓ local only │ ♥ UDP 12 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off        ║░
+░║◄◄-01 RPM 227rpm ▼ │ BR-02 T 22.7°C ▲ │ BR-02 pH 6.88 ▼ │ BR-02 DO 90.8% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 53dd…d7e5 · 18 leaves · 2 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Reactors  ↑↓ reactor · ←→ metric   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit                    ▒
+▒ ◆ Reactors  ↑↓ reactor · ←→ metric · ⏎ clear safe state   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme ·…▒
 
 ━━━ Normal · RULES ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡RULEBOOK╞════════════════════════════╡table v17╞═╗╭─┤COMPILED → SWITCH├──────────────────────────────────────┤R1├─╮░
-░║ R1  IF T > 37.5 THEN heater.duty -= 10         ↯0 ║│// firmware/rules-vm · what BR-01..04 actually execute         │░
-░║ R4  IF pH < 6.9 THEN pump.base += 1            ↯0 ║│match op {                                                     │▒
-░║ R7  IF DO < 45 THEN valve.o2 += 5              ↯4 ║│    0x01 => if t>3750 {heater-=10},                            │░
-░║ R9  IF heartbeat.lost > 30s THEN SAFE_STATE    ↯0 ║│    0x04 => if ph<690 {base+=1},                               │░
-░║                                                   ║│    0x07 => if do<4500 {o2+=5},                                │▒
-░║ ✎ new rule: IF <sensor> <op> <value> THEN <actuat…║│    0x09 => if hb>30 {safe()},                                 │░
-░║ scientists submit → server compiles → nodes run a…║│    _ => safe_state(),  // unknown op = fail closed            │░
-▒║                                                   ║│}                                                              │▒
-▒║                                                   ║│                                                               │░
-░║                                                   ║│signature  Ed25519 ✓                                           │░
-░║                                                   ║│table hash 7a28048c940df6c048b2f5bdca88f303…                   │▒
-░║                                                   ║│pushed via  UDP sealed · chaff-padded to 512 B                 │░
+▒╔═╡RULEBOOK╞════════════════════════════╡rules.txt╞═╗╭─┤COMPILED → SWITCH├──────────────────────────────────────┤R1├─╮░
+░║ R1   IF T > 37.5 THEN heater.duty -= 10        ↯0 ║│// firmware/rules-vm · what the nodes execute, fixed point ×100│░
+░║ R2   IF T < 15 THEN heater.duty += 10          ↯0 ║│match op {                                                     │▒
+░║ R4   IF pH < 6.9 THEN pump.base += 1           ↯0 ║│    0x01 => if t>3750 {heater-=1000},                          │░
+░║ R7   IF DO < 45 THEN valve.o2 += 5             ↯1 ║│    0x02 => if t<1500 {heater+=1000},                          │░
+░║ R9   IF heartbeat.lost > 30s THEN SAFE_STATE   ↯1 ║│    0x04 => if ph<690 {base+=100},                             │▒
+░║                                                   ║│    0x07 => if do<4500 {o2+=500},                              │░
+░║ ✓ nodes run exactly this rulebook                 ║│    0x09 => if hb>3000 {safe_state()},                         │░
+▒║                                                   ║│    _ => safe_state(),  // unknown op = fail closed            │▒
+▒║ grammar                                           ║│}                                                              │░
+░║  IF <sensor> <op> <n> THEN <actuator> <op> <n>    ║│                                                               │░
+░║  IF <sensor> <op> <n> THEN SAFE_STATE             ║│R1 bytes  01 01 03 01 03 00 00 0e a6 00 00 03 e8               │▒
+░║  sensors   T pH DO RPM OD P heartbeat.lost        ║│draft     sha256 361289f2974e2d2b570db0ec771aee96…             │░
+░║  actuators heater.duty pump.base valve.o2 agitato…║│deployed  sha256 361289f2974e2d2b570db0ec771aee96…             │░
+░║  ops       < <= > >= == !=   ·   = += -=          ║│          72 B · 0s ago · ledger seq 2 · Ed25519 ✓             │▒
+░║                                                   ║│transport UDP sealed · chaff-padded (phase 3: sim)             │░
 ░║                                                   ║│                                                               │░
-░║                                                   ║│[ ⏎ PUSH TO NODES ]  [ ✎ EDIT ]  [ ✖ RETIRE ]                  │▒
-░║                                                   ║│                                                               │░
-░║                                                   ║│                                                               │░
-▒║                                                   ║│                                                               │▒
+▒║                                                   ║│[ ⏎ PUSH ] [ n NEW ] [ e EDIT ] [ D RETIRE ]                   │▒
 ▒║                                                   ║│                                                               │░
 ░║                                                   ║│                                                               │░
 ░║                                                   ║│                                                               │▒
@@ -162,31 +169,31 @@ To see them live and in colour:  make dev   (or: make mock)
 ░║                                                   ║│                                                               │▒
 ░╚═══════════════════════════════════════════════════╝╰───────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 216rpm ▼ │ BR-02 T 22.8°C ▼ │ BR-02 pH 6.89 ▼ │ BR-02 DO 89.7% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR d1df…c03d · 10 leaves · 2 peaks · ⛓ local only │ ♥ UDP 15 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off      ║░
+░║◄◄-01 RPM 224rpm ▼ │ BR-02 T 22.4°C ▼ │ BR-02 pH 6.88 ▼ │ BR-02 DO 90.0% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 15c4…ba75 · 14 leaves · 3 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Rules  ↑↓ rule · ⏎ push to nodes   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit                    ▒
+▒ ◆ Rules  ↑↓ rule · ⏎ push · n new · e edit · D retire   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme · q…▒
 
 ━━━ Normal · FILES ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡FILES╞═════════╡~/vault/run_014╞═╗╭─┤run_014.csv├──────────────────────────────────────────────────────┤csv · ro├─╮░
-░║ ▦ run_014.csv                 4.1K║│┏━━━━━━━┳━━━━━━━━━┳━━━━━━┳━━━━━━┳━━━━━━━━┳━━━━━━━┓                             │░
-░║ ¶ protocol_ecoli_fedbatch.md  2.7K║│┃ time  ┃ reactor ┃ T_C  ┃ pH   ┃ DO_pct ┃ OD600 ┃                             │▒
-░║ ≡ notes_dec18.txt             0.6K║│┣━━━━━━━╋━━━━━━━━━╋━━━━━━╋━━━━━━╋━━━━━━━━╋━━━━━━━┫                             │░
-░║ ▦ calibration_ph.csv          1.2K║│┃ 00:00 ┃ BR-01   ┃ 37.0 ┃ 7.01 ┃ 62.1   ┃ 0.21  ┃                             │░
-░║                                   ║│┃ 01:00 ┃ BR-01   ┃ 37.1 ┃ 7.02 ┃ 58.4   ┃ 0.44  ┃                             │▒
-░║ ⏎ open  n new  r rename  D delete ║│┃ 02:00 ┃ BR-01   ┃ 37.1 ┃ 7.00 ┃ 51.0   ┃ 0.89  ┃                             │░
-░║ every action → ledger △ (open+cip…║│┃ 03:00 ┃ BR-01   ┃ 37.2 ┃ 6.98 ┃ 44.2   ┃ 1.31  ┃                             │░
-▒║                                   ║│┃ 04:00 ┃ BR-01   ┃ 37.1 ┃ 7.02 ┃ 47.9   ┃ 1.80  ┃                             │▒
-▒║ vault: LUKS-style · slot 0 keyfil…║│┗━━━━━━━┻━━━━━━━━━┻━━━━━━┻━━━━━━┻━━━━━━━━┻━━━━━━━┛                             │░
-░║        slot 1 diceware ✓ slot 2 h…║│                                                                               │░
-░║                                   ║│not opened this session · ⏎ to open (seals a real ledger entry)                │▒
-░║                                   ║│                                                                               │░
-░║                                   ║│                                                                               │░
-░║                                   ║│                                                                               │▒
+▒╔═╡FILES╞═══════════════════════╡4╞═╗╭─┤calibration_ph.csv├──────────────────────────────────────────────┤csv · 91B├─╮░
+░║ ▦ calibration_ph.csv           91B║│┏━━━━━━━┳━━━━━━━━┳━━━━━━┳━━━━━━━━┓                                             │░
+░║ ≡ notes.txt                   116B║│┃ probe ┃ buffer ┃ read ┃ offset ┃                                             │▒
+░║ ¶ protocol_ecoli_fedbatch.md  232B║│┣━━━━━━━╋━━━━━━━━╋━━━━━━╋━━━━━━━━┫                                             │░
+░║ ▦ run_014.csv                 193B║│┃ BR-01 ┃ 7.00   ┃ 7.03 ┃ -0.03  ┃                                             │░
+░║                                   ║│┃ BR-02 ┃ 7.00   ┃ 6.98 ┃ +0.02  ┃                                             │▒
+░║ ⏎/e edit in nvim                  ║│┃ BR-04 ┃ 4.01   ┃ 4.05 ┃ -0.04  ┃                                             │░
+░║ n new  r rename  D delete         ║│┗━━━━━━━┻━━━━━━━━┻━━━━━━┻━━━━━━━━┛                                             │░
+▒║                                   ║│                                                                               │▒
+▒║ every op → ledger, content sealed…║│blake3 now     18c2bee2f5ccee1ac5b8e39751419f5b08cd4ba1…  0s ago               │░
+░║                                   ║│not touched this session                                                       │░
+░║ ⌂ vault 8932b881 · 1/32 slots     ║│                                                                               │▒
+░║   0 keyfile  dev keyfile (INSECUR…║│                                                                               │░
+░║ ⚠ keyfile only. add a passphrase: ║│                                                                               │░
+░║   :slot add diceware              ║│                                                                               │▒
 ░║                                   ║│                                                                               │░
 ░║                                   ║│                                                                               │░
 ▒║                                   ║│                                                                               │▒
@@ -204,38 +211,38 @@ To see them live and in colour:  make dev   (or: make mock)
 ░║                                   ║│                                                                               │▒
 ░╚═══════════════════════════════════╝╰───────────────────────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 217rpm ▼ │ BR-02 T 22.7°C ▼ │ BR-02 pH 6.91 ▼ │ BR-02 DO 89.6% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR 665a…9fb0 · 10 leaves · 2 peaks · ⛓ local only │ ♥ UDP 11 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off      ║░
+░║◄◄-01 RPM 216rpm ▲ │ BR-02 T 22.3°C ▼ │ BR-02 pH 6.91 ▼ │ BR-02 DO 95.4% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR a7b5…afc0 · 22 leaves · 3 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Files  ↑↓ file · ⏎ open (sealed to ledger)   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit          ▒
+▒ ◆ Files  ↑↓ file · ⏎/e edit · n new · r rename · D delete   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme…▒
 
 ━━━ Normal · LEDGER ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡△ MERKLE MOUNTAIN RANGE╞═════════════════════════════════════════════════════════════════════╡6 leaves · 2 peaks╞═╗░
+▒╔═╡△ MERKLE MOUNTAIN RANGE╞═════════════════════════════════════════════════════════════════════╡16 leaves · 1 peak╞═╗░
 ░║         ╱╲                                                                                                         ║░
 ░║        ╱▒▒╲                                                                                                        ║▒
 ░║       ╱▒▒▒▒╲                                                                                                       ║░
 ░║      ╱▒▒▒▒▒▒╲                                                                                                      ║░
-░║     ╱▒▒▒▒▒▒▒▒╲       ╱╲                                                                                            ║▒
-░║    ╱▒▒▒▒▒▒▒▒▒▒╲     ╱░░╲                                                                                           ║░
-░║   ╱▒▒▒▒▒▒▒▒▒▒▒▒╲   ╱░░░░╲                                                                                          ║░
-▒║  ╱▒▒▒▒▒▒▒▒▒▒▒▒▒▒╲ ╱░░░░░░╲                                                                                         ║▒
-▒║  2²               2¹                                                                                               ║░
-░║  ROOT adcc428d50c95c03b8d13de9f4164625a42620077fc58071dfe7f1f20e78091f   (bag of peaks, BLAKE3)                    ║░
+░║     ╱▒▒▒▒▒▒▒▒╲                                                                                                     ║▒
+░║    ╱▒▒▒▒▒▒▒▒▒▒╲                                                                                                    ║░
+░║   ╱▒▒▒▒▒▒▒▒▒▒▒▒╲                                                                                                   ║░
+▒║  ╱▒▒▒▒▒▒▒▒▒▒▒▒▒▒╲                                                                                                  ║▒
+▒║  2⁴                                                                                                                ║░
+░║  ROOT 8a6205b59cef3ae68a2e856dade011d0215bd8b8efd22340036516501de94e49   (bag of peaks, BLAKE3)                    ║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
 ░╭─┤AGREEMENT├──────────────────────────────╮╭─┤LEAVES├────────────────────────────────────────────┤⌨ = local action├─╮░
 ░│ node         root          size   sig    ││  leaf     open           cipher (public)   what                        │░
-░│ this node    adcc428d50…       6  ✓      ││▸ #6      146bbaa3b0c6…  5fa82e6db455…  ⚠ BR-01 DO 43.3% < 45 → valve.o…│▒
-░│ server       offline           —  ·      ││  #4      29f75fa13990…  d8a50af12226…  ⚠ BR-01 DO 43.7% < 45 → valve.o…│░
-░│ opnode-1     offline           —  ·      ││  #2      fbe661176956…  a260cb6eda37…  ⚿ session open (mock · dev keys)│░
-▒│ opnode-2     offline           —  ·      ││                                                                        │▒
-▒│ opnode-3     offline           —  ·      ││                                                                        │░
-░│                                          ││                                                                        │░
-░│ ⛓ LOCAL ONLY no peers until phase 3      ││                                                                        │▒
-░│ ⏎ on a leaf = real inclusion proof       ││                                                                        │░
+░│ this node    8a6205b59c…      16  ✓      ││▸ #16     4c08104a7268…  7c9cd9c0e333…  ⚠ R7 BR-01 DO 44.4 (DO < 45) → …│▒
+░│ server       offline           —  ·      ││  #14     771daebe683f…  9c22c263a847…  ⚠ R9 BR-03 → SAFE_STATE · heate…│░
+░│ opnode-1     offline           —  ·      ││  #12     f548aa0da106…  0edbfb2cce55…  ⚠ R7 BR-01 DO 42.07 (DO < 45) →…│░
+▒│ opnode-2     offline           —  ·      ││  #10     64d53cded4d8…  91fd9483346f…  ✎ files: 0 documents in vault a…│▒
+▒│ opnode-3     offline           —  ·      ││  #8      793e5dea48b6…  2207fc408020…  ⌂ vault created via slot 0 (key…│░
+░│                                          ││  #6      d4c10ac367ba…  b3d37635f8be…  ⚙ rule table pushed · 5 rules ·…│░
+░│ ⛓ LOCAL ONLY no peers until phase 3      ││  #4      31521e2c3b14…  4406e5170d46…  § rulebook created: /tmp/TestDu…│▒
+░│ ⏎ on a leaf = real inclusion proof       ││  #2      6dc9d37e32b1…  83e8628db743…  ⚿ session open (mock) · sealing…│░
 ░│                                          ││                                                                        │░
 ░│                                          ││                                                                        │▒
 ░│                                          ││                                                                        │░
@@ -246,39 +253,39 @@ To see them live and in colour:  make dev   (or: make mock)
 ░│                                          ││                                                                        │▒
 ░╰──────────────────────────────────────────╯╰────────────────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄-01 RPM 218rpm ▲ │ BR-02 T 22.6°C ▼ │ BR-02 pH 6.88 ▼ │ BR-02 DO 96.4% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
-░║△ MMR adcc…091f · 6 leaves · 2 peaks · ⛓ local only │ ♥ UDP 10 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off       ║░
+░║◄◄-01 RPM 225rpm ▼ │ BR-02 T 22.2°C ▼ │ BR-02 pH 6.93 ▼ │ BR-02 DO 89.8% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 8a62…4e49 · 16 leaves · 1 peak · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides) …║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Ledger  ↑↓ leaf · ⏎ prove inclusion   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit                 ▒
+▒ ◆ Ledger  ↑↓ leaf · ⏎ prove inclusion   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme · q quit            ▒
 
 ━━━ Normal · EON ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅴ ☾ "The Long Sand" · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒             ┏━┫ ✶ THE EON CEREMONY ✶ ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓             ░
-░             ┃                                                                                          ┃             ░
-░             ┃        "The key that is born tonight will outlive the hands that hold its runes."        ┃             ▒
-░             ┃                                                                                          ┃             ░
-░             ┃       EON Ⅴ  ·  threshold ⟨ 3 of 5 ⟩  ·  Altar: altar-pi-01 (AIRGAPPED ✓ no NIC ✓)       ┃             ░
-░             ┃                                                                                          ┃             ▒
-░             ┃   ① Witnesses assembled ................................................. ✓ 5/5          ┃             ░
-░             ┃   ② Entropy gathered (hw RNG ⊕ dice ⊕ OS) ............................... ✓ 512 bits     ┃             ░
-▒             ┃   ③ PK_EON forged (ML-KEM-768 + X25519) ................................. ✓              ┃             ▒
-▒             ┃   ④ Runes carved (Shamir GF(2⁸)) ........................................ ◐ 2/5          ┃             ░
-░             ┃        ᚱ rune 1 → Dr. Kynes    sha256 dcc2…cf00   ✓ sealed                               ┃             ░
-░             ┃        ᚱ rune 2 → Dr. Yueh     sha256 b576…946a   ✓ sealed                               ┃             ▒
-░             ┃        ᚱ rune 3 → Dr. Fenring  sha256 d459…551d   ░░░░░░░░░░ carving…                    ┃             ░
-░             ┃        ᚱ rune 4 → Dr. Hawat    sha256 3463…1f9f   waiting                                ┃             ░
-░             ┃        ᚱ rune 5 → Dr. Idaho    sha256 bc0b…cee4   waiting                                ┃             ▒
-░             ┃   ⑤ Fingerprints published to ledger .................................... ·              ┃             ░
-░             ┃   ⑥ Private key destroyed (memory zeroed, verified) ..................... ·              ┃             ░
-▒             ┃                                                                                          ┃             ▒
-▒             ┃                            ┏━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                            ┃             ░
-░             ┃                            ┃  ⚠ HAND RUNE 3 TO ITS BEARER   ┃                            ┃             ░
-░             ┃                            ┃    [ ENTER ] when received     ┃                            ┃             ▒
-░             ┃                            ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                            ┃             ░
-░             ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛             ░
+▒         ┏━┫ ✶ THE EON ✶ ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫read-only · held on the Altar┣━┓         ░
+░         ┃                                                                                                  ┃         ░
+░         ┃            "The key that is born tonight will outlive the hands that hold its runes."            ┃         ▒
+░         ┃                                                                                                  ┃         ░
+░         ┃                         EON Ⅴ  "The Long Sand"  ·  threshold ⟨ 3 of 5 ⟩                          ┃         ░
+░         ┃              held 2026-12-20 18:05 on altar-test · AIRGAPPED ✓ · entropy: os-csprng              ┃         ▒
+░         ┃                                                                                                  ┃         ░
+░         ┃   PK_EON id  15b33968472dc1e0  (ML-KEM-768 + X25519)                                             ┃         ░
+▒         ┃   manifest   /tmp/TestDump1982645466/007/eon/eon-x.public.json                                   ┃         ▒
+▒         ┃                                                                                                  ┃         ░
+░         ┃   published runes  (the runes themselves never touch this machine)                               ┃         ░
+░         ┃     ᚱ 1  Dr. Kynes        sha256 f087808c6bed69252d9b1753f35f547bceec689669a4d346db6d911e3e6a2…  ┃         ▒
+░         ┃     ᚱ 2  Dr. Yueh         sha256 9f8e5a7e3198117d53dfa517498d2c34590bcb41b6102a41254af8738992d…  ┃         ░
+░         ┃     ᚱ 3  Dr. Fenring      sha256 2ea77c8e303bdc5ecf25b87e5377aae0f1686abac56683df121d577d3875f…  ┃         ░
+░         ┃     ᚱ 4  Dr. Hawat        sha256 af856f79932058e39b305cbd61f24ecfffff3ae045d0b51c3c8989c0866c0…  ┃         ▒
+░         ┃     ᚱ 5  Dr. Idaho        sha256 7374d71ac80ffaf5962b70815a0b7624c34f1eb20d9aac940bb5d65c7f7ef…  ┃         ░
+░         ┃                                                                                                  ┃         ░
+▒         ┃   ✓ every new ledger entry is sealed to this PK_EON and the scientist key                        ┃         ▒
+▒         ┃   check a rune:   qslims-altar verify -manifest <manifest> <rune.txt>                            ┃         ░
+░         ┃   regrow the key: qslims-altar recover -manifest <manifest> -ledger <dir> <3 rune files>         ┃         ░
+░         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛         ▒
+░                                                                                                                      ░
+░                                                                                                                      ░
 ░                                                                                                                      ▒
 ░                                                                                                                      ░
 ░                                                                                                                      ░
@@ -288,18 +295,18 @@ To see them live and in colour:  make dev   (or: make mock)
 ░                                                                                                                      ▒
 ░                                                                                                                      ░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄-01 RPM 222rpm ▼ │ BR-02 T 22.3°C ▲ │ BR-02 pH 6.84 ▼ │ BR-02 DO 91.4% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
-░║△ MMR 3fce…fde5 · 10 leaves · 2 peaks · ⛓ local only │ ♥ UDP 8 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off       ║░
+░║◄◄-01 RPM 219rpm ▲ │ BR-02 T 22.6°C ▼ │ BR-02 pH 6.87 ▼ │ BR-02 DO 91.7% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 0958…e059 · 20 leaves · 2 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Eon  ⏎ hand over rune   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit                               ▒
+▒ ◆ Eon  ⏎ re-check manifest   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme · q quit                       ▒
 
 ━━━ Normal · HAYSTACK ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
 ▒                 ╔═╡⌕ HAYSTACK DRIVE — RECOVERY WIZARD╞═════════════════════════════════╡①─②─③─④─⑤╞═╗                 ░
-░                 ║ Target: /dev/sdc «SanDisk Ultra 64G»                                             ║                 ░
+░                 ║ Target: /tmp/TestDump1982645466/008/haystack-drive                               ║                 ░
 ░                 ║                                                                                  ║                 ▒
 ░                 ║ ▸ Needles: ‹ 1 000 000 ›  (30.5 MiB of noise)                                    ║                 ░
 ░                 ║   ☒ 3-digit PIN (adds ~10 bits, mixed into every round)                          ║                 ░
@@ -313,8 +320,8 @@ To see them live and in colour:  make dev   (or: make mock)
 ░                 ║  │separately or offline.                                                      │  ║                 ░
 ░                 ║  ╰────────────────────────────────────────────────────────────────────────────╯  ║                 ░
 ░                 ║                                                                                  ║                 ▒
-░                 ║ Est. recovery on THIS machine: ≈ 47 min  (1000 × Argon2id 1 GiB t=16)            ║                 ░
-░                 ║ space toggles · ↑↓ choose                                                        ║                 ░
+░                 ║ config: 1000 rounds · Argon2id 1024 MiB t=16 p=4 · PIN true                      ║                 ░
+░                 ║ space toggles · ↑↓ choose · ⏎ continues (PIN is asked if enabled)                ║                 ░
 ▒                 ║                                                                                  ║                 ▒
 ▒                 ║                                                           [ ◄ Back ]  ▐ Next ► ▌ ║                 ░
 ░                 ╚══════════════════════════════════════════════════════════════════════════════════╝                 ░
@@ -330,14 +337,56 @@ To see them live and in colour:  make dev   (or: make mock)
 ░                                                                                                                      ▒
 ░                                                                                                                      ░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄-01 RPM 218rpm ▼ │ BR-02 T 22.5°C ▼ │ BR-02 pH 6.88 ▼ │ BR-02 DO 95.1% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
-░║△ MMR 138d…e42f · 10 leaves · 2 peaks · ⛓ local only │ ♥ UDP 11 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off      ║░
+░║◄◄-01 RPM 219rpm ▲ │ BR-02 T 22.3°C ▼ │ BR-02 pH 6.83 ▼ │ BR-02 DO 93.6% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR abce…65e0 · 14 leaves · 3 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Haystack  ↑↓ option · ␣ toggle · ⏎ next · ⌫ back   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit    ▒
+▒ ◆ Haystack  ↑↓ option · ␣ toggle · ⏎ next · ⌫ back · r recover   │   Tab/hl views · jk move · : cmd · F9 mode · F10 …▒
+
+━━━ Normal · LINK ━━━
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
+░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
+▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
+▒    ┏━┫ ☍ LINK ○ NOT JOINED ┣━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┫real · internal/link┣━┓    ░
+░    ┃                                                                                                            ┃    ░
+░    ┃                                  ○ THIS OPNODE IS NOT JOINED TO A SERVER                                   ┃    ▒
+░    ┃                                                                                                            ┃    ░
+░    ┃   everything still works locally: ledger, rules, files, vault. nothing leaves this machine.                ┃    ░
+░    ┃                                                                                                            ┃    ▒
+░    ┃   on the server:                                                                                           ┃    ░
+░    ┃     qslims-server enroll -dir SRV opnode-1 -keyout node.key                                                ┃    ░
+▒    ┃     qslims-server bundle -dir SRV opnode-1 -addr lab.local:7443                                            ┃    ▒
+▒    ┃                                                                                                            ┃    ░
+░    ┃   then on this node:                                                                                       ┃    ░
+░    ┃     mkdir -p /tmp/TestDump1982645466/009/link && mv opnode-1.join.json node.key /tmp/TestDump1982645466/00…┃    ▒
+░    ┃     chmod 600 /tmp/TestDump1982645466/009/link/node.key   # and restart                                    ┃    ░
+░    ┃                                                                                                            ┃    ░
+░    ┃   or: qslims-mock -join FILE.join.json -nodekey FILE                                                       ┃    ▒
+░    ┃                                                                                                            ┃    ░
+░    ┃   the bundle holds no secrets: the CA to pin, the server's identity key, an address.                       ┃    ░
+▒    ┃                                                                                                            ┃    ▒
+▒    ┃   ring: — disabled —                                                                                       ┃    ░
+░    ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛    ░
+░                                                                                                                      ▒
+░                                                                                                                      ░
+░                                                                                                                      ░
+░                                                                                                                      ▒
+░                                                                                                                      ░
+░                                                                                                                      ░
+▒                                                                                                                      ▒
+▒                                                                                                                      ░
+░                                                                                                                      ░
+░                                                                                                                      ▒
+░                                                                                                                      ░
+░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
+░║◄◄-01 RPM 229rpm ▲ │ BR-02 T 22.4°C ▲ │ BR-02 pH 6.90 ▲ │ BR-02 DO 87.2% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 911f…b7cc · 16 leaves · 1 peak · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides) …║░
+░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
+▒ ◆ Link  ⏎ reconnect now   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme · q quit                          ▒
 
 ━━━ Normal · SETTINGS ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
 ▒╔═╡SETTINGS╞═════════════════════════════════════════════════╡←→ change╞═╗╭─┤MODES├──────────────────────────────────╮░
@@ -347,11 +396,11 @@ To see them live and in colour:  make dev   (or: make mock)
 ░║ Diceware words             ‹ 7 words ›  min 6 (group: sysadmin)        ║│                                          │░
 ░║ Lite graphics              [ ] off                                     ║│Guided                                    │▒
 ░║ PQ signatures (ML-DSA-65)  [ ] off  (ML-KEM is always on)              ║│ tells you what to do next                │░
-░║ Import theme…              /tmp/TestDump3444852793/001                 ║│                                          │░
+░║ Import theme…              /tmp/TestDump1982645466/001                 ║│                                          │░
 ▒║                                                                        ║│Normal                                    │▒
-▒║ no password? fine. here's a CSPRNG one (EFF long list, 12.9 bits/word):║│ F-keys, Tab, arrows                      │░
-░║   ravioli-unbolted-crisping-tadpole-overreach-gauze-stinger            ║│                                          │░
-░║   ≈ 90 bits                                                            ║│Pro                                       │▒
+▒║ no password? fine. CSPRNG diceware, EFF long list (12.9 bits/word):    ║│ F-keys, Tab, arrows                      │░
+░║   waged paced pencil elated character duty unleash                     ║│                                          │░
+░║   ≈ 90 bits · example only, never stored · :slot add diceware          ║│Pro                                       │▒
 ░║                                                                        ║│ one-key hotkeys, ^P palette,             │░
 ░║ ⚿ keyfiles + FIDO2 passkeys are ENCOURAGED. passwords are the fallback.║│ denser cards                             │░
 ░║ pw hash: Argon2id m=1 GiB t=4 p=4   (lite: scrypt N=2¹⁷ r=8)           ║│                                          │▒
@@ -372,19 +421,19 @@ To see them live and in colour:  make dev   (or: make mock)
 ░║                                                                        ║│                                          │▒
 ░╚════════════════════════════════════════════════════════════════════════╝╰──────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 226rpm ▼ │ BR-02 T 22.5°C ▼ │ BR-02 pH 6.99 ▼ │ BR-02 DO 89.9% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR c33a…fa52 · 10 leaves · 2 peaks · ⛓ local only │ ♥ UDP 16 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off      ║░
+░║◄◄-01 RPM 214rpm ▼ │ BR-02 T 22.5°C ▼ │ BR-02 pH 6.84 ▼ │ BR-02 DO 85.1% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 9a15…f9f3 · 18 leaves · 2 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Settings  ↑↓ setting · ←→ change   │   Tab next view · ⇧Tab prev · F9 mode · F10 theme · q quit                    ▒
+▒ ◆ Settings  ↑↓ setting · ←→ change   │   Tab/hl views · jk move · : cmd · F9 mode · F10 theme · q quit               ▒
 
 ━━━ Boomer · DASH ━━━
-░╔═╡✦ Q-SLIMS ✦╞════════════════════════════════════════════════════════════════════════════════╡2026-12-18 20:11:56╞═╗▒
-░║╔═══════════════════════════╗╭───────────────────────────╮╭───────────────────────────╮╭───────────────────────────╮║░
-░║║        1  Overview        ║│      2  Bioreactors       ││         3  Rules          ││         4  Files          │║░
-▒║╚═══════════════════════════╝╰───────────────────────────╯╰───────────────────────────╯╰───────────────────────────╯║▒
-▒║╭───────────────────────────╮╭───────────────────────────╮╭───────────────────────────╮╭───────────────────────────╮║░
-░║│      5  History log       ││      6  Key ceremony      ││     7  Recovery drive     ││        8  Settings        │║░
-░║╰───────────────────────────╯╰───────────────────────────╯╰───────────────────────────╯╰───────────────────────────╯║▒
+░╔═╡✦ Q-SLIMS ✦╞════════════════════════════════════════════════════════════════════════════════╡2026-12-20 18:05:38╞═╗▒
+░║╔═════════════════════╗╭─────────────────────╮╭─────────────────────╮╭─────────────────────╮╭─────────────────────╮ ║░
+░║║     1  Overview     ║│   2  Bioreactors    ││      3  Rules       ││      4  Files       ││   5  History log    │ ║░
+▒║╚═════════════════════╝╰─────────────────────╯╰─────────────────────╯╰─────────────────────╯╰─────────────────────╯ ║▒
+▒║╭─────────────────────╮╭─────────────────────╮╭─────────────────────╮╭─────────────────────╮                        ║░
+░║│   6  Key ceremony   ││  7  Recovery drive  ││   8  Server link    ││     9  Settings     │                        ║░
+░║╰─────────────────────╯╰─────────────────────╯╰─────────────────────╯╰─────────────────────╯                        ║▒
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
 ░╔═╡ OVERVIEW ╞═══════════════════════════════════════════════════════════════════════════════════════════════════════╗▒
@@ -392,155 +441,155 @@ To see them live and in colour:  make dev   (or: make mock)
 ░║                                                                                                                    ║░
 ▒║  ▶ BR-01 (Arrakis)  is  RUNNING                                                                                    ║▒
 ▒║        Temperature  37.1 °C   OK                                                                                   ║░
-░║        Oxygen       46.3 %    OK                                                                                   ║░
+░║        Oxygen       39.6 %    TOO LOW - THE SYSTEM IS FIXING IT                                                    ║░
 ░║                                                                                                                    ║▒
 ░║    BR-02 (Caladan)  is  IDLE                                                                                       ║░
 ░║                                                                                                                    ║░
 ░║    BR-03 (Giedi)  is  BROKEN - NOT RESPONDING                                                                      ║▒
 ░║                                                                                                                    ║░
 ░║    BR-04 (Ix)  is  RUNNING                                                                                         ║░
-▒║        Temperature  29.8 °C   OK                                                                                   ║▒
-▒║        Oxygen       73.3 %    OK                                                                                   ║░
+▒║        Temperature  30.1 °C   OK                                                                                   ║▒
+▒║        Oxygen       69.2 %    OK                                                                                   ║░
 ░║                                                                                                                    ║░
 ░║  Use the UP and DOWN arrows to pick one. Press ENTER to see it bigger.                                             ║▒
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-░╔═╡⟪ Diss. O₂ % ⟫ BR-01╞════════════════════════════════════════════════════════════════════════════════╡46.3 ▲0.44╞═╗░
-░║48.15┤                                                                                                   ⢀⣀⣀⣀⣀⣀⣀   ⢀║▒
-░║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌⣠⠴⠒⠦⢤⣀ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ⣀⡀╌⣤⣠⠤⣄⡀╌ ╌ ⢀⣀⣀⡴⠚⠉╌ ╌ ⠉⠈⠉⠓⠚⠉║░
-░║39.89┤          ⣀  ⣀⣀⡀ ⣀    ⢀⣤⡀   ⢀⣀⣀⣀  ⣀  ⣀⣀⣀⣀⡴⠒⠶⠒⠚⠉⠙⠚⠁    ⠈⠛⠙⠒⠒⠚⠛⠉⠙⠶⠚⠓⠦⠤⠤⠴⠒⠛⠋⠉⠓⠲⠶⠖⠒⠒⠛⠋⠁⠉⠉⠁   ⠉⠛⠉⠉⠛⠉⠉              ║░
-▒║     │⠙⠦⣄⣀⡤⠤⠤⠖⠛⠋⠉⠉⠉⠁ ⠉⠉⠉⠓⠒⠒⠋⠉ ⠉⠉⠙⠋⠉⠈⠁⠈⠉⠙⠋⠉⠉⠁⠈⠁                                                                      ║▒
-▒║31.62┤                                                                                                              ║░
+░╔═╡⟪ Diss. O₂ % ⟫ BR-01╞════════════════════════════════════════════════════════════════════════════════╡39.6 ▲2.07╞═╗░
+░║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ║▒
+░║     │                                                ⣠⣄⡀ ⢀⣀⡤⣄⡤⣄⡤⠤⢤⣤⣀⣀⣠⢤⡤⠶⣤⣄⣀⣀⣠⠤⣄⡀   ⣀⢀⣀⣠⠤⣄⣠⠤⠴⠚⠉⠳⣄⣀⡀                ║░
+░║38.93┤                ⣀⣀⣠⠤⠤⠤⠶⠤⣤⠤⠤⣤⣄⣠⠴⠒⠦⣤⠤⣄⡀    ⣠⠤⣤⠞⠉⠓⠋⠁ ⠙⠚⠉          ⠉       ⠉   ⠙⠋⠉⠉⠉⠉            ⠙⠦⢤⡴⠦⠤⠤⢤⡤⠟⠲⠞⠓⠒⠒⠚⠉║░
+▒║     │⠲⠖⠦⠤⣴⠒⠛⠋⠛⠛⠉⠙⠒⠚⠉⠉⠁                   ⠉⠉⠉⠛⠙⠃                                                                    ║▒
+▒║ 31.4┤                                                                                                              ║░
 ░║     └┬─────────────────────┬─────────────────────┬─────────────────────┬─────────────────────┬─────────────────────║░
 ░║      −55s                                                                                                       now║▒
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 217rpm ▼ │ BR-02 T 22.3°C ▼ │ BR-02 pH 6.88 ▼ │ BR-02 DO 88.6% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR 0314…bf4d · 12 leaves · 2 peaks · ⛓ local only │ ♥ UDP 12 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off      ║░
+░║◄◄-01 RPM 216rpm ▼ │ BR-02 T 22.6°C ▼ │ BR-02 pH 6.92 ▼ │ BR-02 DO 96.0% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 21d4…2d79 · 20 leaves · 2 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
 ▒ Press a NUMBER (1 to 8) or click a big button.  Press Q to leave.  Too simple? Click ② Guided or ③ Normal up top (or…▒
 
 ━━━ Guided · DASH ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Settings                  ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ F1 Dashboard │ F2 Reactors │ F3 Rules │ F4 Files │ F5 Ledger │ F6 Eon │ F7 Haystack │ F8 Link │ 9 Settings         ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡45.4 ▲3.89╞═╗░
-░║T      37.0 °C  █▄▄▂▃▅▇▇▅▇▇▄▆▂▁▃▂▃▅ ✓          ║║53.14┤                                                             ║░
-░║pH     7.03     █▇▆▆▆▆▅▇▇▇▇▇▇▆▅▅▅▃▁ ✓          ║║     │                                                             ║▒
-░║DO     45.4 %   ▁▁▃▄▅▆▅▅▆▆▇▇▇▇▆▆█▆▇ ✓          ║║     │                                                             ║░
-░║RPM     224 rpm █▇▆▅▅▃▃▅▄▅▆▅▃▂▂▄▂▂▁ ✓          ║║     │                                                             ║░
-░║⚙ rule R7 fired → O₂ valve +5%                 ║║   45┤╌ ╌ ╌ ⣀⢠⡄ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ⣀⢠⣤⠖⠲⠼⠷║▒
-░╚═══════════════════════════════════════════════╝║     │     ⡤⠏⠉⠙⢦⣀⣠⠤⠤⢤⡤⠤⣄                        ⢰⢦⡀ ⣀⡴⢦⡀  ⢀⡼⠉⠉     ║░
-░╭─┤BR-02 «Caladan»├────────────────────┤◐ IDLE├─╮║41.23┤  ⢀⡼⠉⠁   ⠈⠉⠁     ⠸⠞⠙⠦⢤⣠⠴⠚⠳⡄ ⣀  ⣀⣠⣴⠋⠧⢤⡀ ⣰⠦⠖⠋ ⠳⠖⠃  ⠹⠟⢲⡼        ║░
-▒│T      22.3 °C  █▆▆▅▅▆▅▇▄▂▂▁▂▃▃▃▃▄▇ ·          │║     │⠒⠾⠉                   ⠉   ⠉⠓⠋⢧⡞⠁⠉    ⠙⠒⠃                     ║▒
-▒│pH     6.87     ▅▆█▇▇▇▄▄▃▃▄▅▄▅▁▂▃▁▁ ·          │║     │                                                             ║░
-░│DO     88.1 %   █▇▅▅▆▄▅▅▄▅▃▄▁▁▁▁▁▁▁ ·          │║     │                                                             ║░
+▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡47.6 ▼1.82╞═╗░
+░║T      37.2 °C  ▇▇▅▂▆▅▆▇█▆▅▄▇▆▆▁▃▁▁ ✓          ║║52.48┤                                                             ║░
+░║pH     7.02     █▅▄▅▅▆▆▄▄▅▆▄▄▄▆▄▂▁▁ ✓          ║║     │                                                  ⢠⠤⡄        ║▒
+░║DO     47.6 %   █▅▄▃▂▁▁▂▂▁▂▃▃▃▃▂▂▃▄ ✓          ║║     │                                  ⢠⢤⣀⣠⠤⠤⠤⢤⡏⠙⠾⠉⠷⣆⣤⣰⠋ ⠹⢤⡀⣀⣀⡤⠤⣄⡴║░
+░║RPM     211 rpm █▇▆▅▃▃▂▂▃▃▃▃▁▁▁▂▂▂▁ ✓          ║║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌⣀⡀ ⣀ ⣀⡤⠏⠉⠙⠒⠾⠉⠉ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ⠉⠁⠉ ╌ ╌║░
+░║⚙ rule R7 fired → valve.o2 30→35               ║║     │                 ⢀⣀⣠⠴⠃⠳⠞⠉⠙⠃                                  ║▒
+░╚═══════════════════════════════════════════════╝║     │       ⣀⡤⢤⡤⠤⠤⢤⡤⠴⠒⠚                                           ║░
+░╭─┤BR-02 «Caladan»├────────────────────┤◐ IDLE├─╮║37.63┤    ⢀⡤⠞⠁                                                     ║░
+▒│T      22.6 °C  ▇▅▅▆▄▅▆█▆▅▄▄▂▁▁▁▃▆▅ ·          │║     │ ⣤⣀⣰⠋                                                        ║▒
+▒│pH     6.80     █▇▆▆▆▆▆▅▄▅▄▄▃▂▁▁▁▁▁ ·          │║     │⠉⠁⠈⠁                                                         ║░
+░│DO     91.6 %   ▅▅▅▄▄▅▆█▆▆▄▃▂▂▄▁▃▁▁ ·          │║     │                                                             ║░
 ░│RPM       0 rpm ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·          │║     │                                                             ║▒
 ░╰───────────────────────────────────────────────╯║     │                                                             ║░
-░╭─┤BR-03 «Giedi»├─────────────────────┤✖ FAULT├─╮║29.33┤                                                             ║░
+░╭─┤BR-03 «Giedi»├─────────────────────┤✖ FAULT├─╮║22.79┤                                                             ║░
 ░│heartbeat lost 00:00:41 ♡♡                     │║     └┬───────────┬───────────┬───────────┬───────────┬───────────┬║▒
 ░│R9 → node in SAFE_STATE (heater off, valves sh…│║      −30s                                                      now║░
 ░│last root seen: ba15d936bf9e24dc…              │╚═══════════════════════════════════════════════════════════════════╝░
 ▒╰───────────────────────────────────────────────╯╭─┤⛬ EVENTS├────────────────────────────────────────────────────────╮▒
-▒╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│20:11:56 ⚠ BR-01 DO 44.8% < 45 → valve.o2 65%                  △#16│░
-░│T      30.0 °C  ▃▃▃▃▃▁▁▃▂▄▆▆█▄▃▃▂▂▂ ✓          ││20:11:56 ⚠ BR-01 DO 43.6% < 45 → valve.o2 60%                  △#14│░
-░│pH     6.53     ▇█▆▆▅▄▃▃▄▃▃▃▂▁▁▁▂▁▁ ✓          ││20:11:56 ⚠ BR-01 DO 41.5% < 45 → valve.o2 55%                  △#12│▒
-░│DO     69.5 %   ▇█▅▄▆▇▇▇▄▃▃▃▂▁▁▃▃▄▃ ✓          ││20:11:56 ⚠ BR-01 DO 42.4% < 45 → valve.o2 50%                  △#10│░
-░│RPM     183 rpm ▁▂▂▃▃▃▄▅▄▄▅▅▆▇█▆▆▆▆ ✓          ││20:11:56 ⚠ BR-01 DO 43.0% < 45 → valve.o2 45%                   △#8│░
-░╰───────────────────────────────────────────────╯│20:11:56 ⚠ BR-01 DO 39.1% < 45 → valve.o2 40%                   △#6│▒
-░                                                 │20:11:56 ⚠ BR-01 DO 41.9% < 45 → valve.o2 35%                   △#4│░
-░                                                 │20:11:56 ⚿ session open (mock · dev keys)                       △#2│░
+▒╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│18:05:38 ⚠ R9 BR-03 → SAFE_STATE · heater/valve/agitator off   △#14│░
+░│T      29.8 °C  █▇▆▆▆▅▄▅▃▂▁▁▂▂▁▁▁▁▁ ✓          ││18:05:38 ⚠ R7 BR-01 DO 44.92 (DO < 45) → valve.o2 30→35        △#12│░
+░│pH     7.02     ▇█▅▄▄▃▁▃▂▁▂▁▁▂▁▂▁▁▁ ✓          ││18:05:38 ✎ files: 0 documents in vault df09b544 · blake3(set…  △#10│▒
+░│DO     69.8 %   █▇▆▅▅▄▅▅▆▅▄▅▂▁▃▂▁▁▃ ✓          ││18:05:38 ⌂ vault created via slot 0 (keyfile "dev keyfile (IN…  △#8│░
+░│RPM     180 rpm ▂▆▅▇▁▂▆▇█▆▁▄▄▄▅▂▆▁▁ ✓          ││18:05:38 ⚙ rule table pushed · 5 rules · 72 B · sha256 361289…  △#6│░
+░╰───────────────────────────────────────────────╯│18:05:38 § rulebook created: /tmp/TestDump1982645466/012/rule…  △#4│▒
+░                                                 │18:05:38 ⚿ session open (mock) · sealing to dev eon key (no c…  △#2│░
+░                                                 │                                                                   │░
 ▒                                                 │                                                                   │▒
 ▒                                                 │                                                                   │░
 ░                                                 │                                                                   │░
 ░                                                 │                                                                   │▒
 ░                                                 ╰───────────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄01 RPM 224rpm ▼ │ BR-02 T 22.3°C ▲ │ BR-02 pH 6.87 ▼ │ BR-02 DO 88.1% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
-░║△ MMR e88a…b693 · 16 leaves · 1 peak · ⛓ local only │ ♥ UDP 13 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off       ║░
+░║◄◄01 RPM 211rpm ▼ │ BR-02 T 22.6°C ▲ │ BR-02 pH 6.80 ▼ │ BR-02 DO 91.6% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT ║▒
+░║△ MMR 57e6…1050 · 14 leaves · 3 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
 ▒ ➜ NEXT: BR-03 has lost its heartbeat. Press F2 (REACTORS) to inspect it. Tab moves between views.                    ▒
 
 ━━━ Pro · DASH ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ d Dashboard │ r Reactors │ u Rules │ f Files │ l Ledger │ e Eon │ h Haystack │ s Settings                          ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ 1 Dashboard │ 2 Reactors │ 3 Rules │ 4 Files │ 5 Ledger │ 6 Eon │ 7 Haystack │ 8 Link │ 9 Settings                 ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡41.2 ▲1.06╞═╗░
-░║T      37.2 °C  ▁▂▃▃▅▄▄▃▁▂▂▁▁▁▄▆█▇▆ ✓          ║║47.14┤                                                             ║░
-░║pH     6.96     █▇▆▆▅▅▅▅▄▄▅▄▃▁▂▃▅▄▄ ✓          ║║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌║▒
-░║DO     41.2 %   ▂▂▁▁▁▄▄▃▄▃▂▂▅▆▇█▇▆▆ ⚠ LOW      ║║     │                        ⢀⣀⣰⢦⣤                                ║░
-░║RPM     228 rpm ▂▂▅▁▁▂▄▃▁▅▇█▇▆▄▂▂▅▄ ✓          ║║     │                    ⡼⠛⢧⡼⠿⠉  ⠸⣄                     ⣀      ⣀⣤⣀║░
-░║OD     1.22     ▂▂▃▁▂▁▂▃▄▆█▇▆▅▆▄▁▁▂ ✓          ║║     │ ⣀      ⢀⣀⡀   ⡞⢧⣀⡞⠉⠛⠁ ⠘⠃     ⠘⣆⣀⡀ ⢀⣠⡄         ⣀⣀⣀⣠⠤⢿⣀ ⡖⠶⢦⣸⠁  ║▒
-░║P     101.2 kPa ▇▆█▆▄▂▅▄▅▅▄▄▄▃▃▅▄▂▁ ✓          ║║     │⠚⠙⠚⢧⣰⠶⠦⠼⠉ ⠷⠒⠛⠚⠁                ⠉⠷⠒⠋⠉⠹⠶⣤⣄⣤  ⢠⣤⠞⠉⠉⠁   ⠈⠉⠁      ║░
-░║⚙ rule R7 fired → O₂ valve +5%                 ║║37.06┤                                       ⠈⠉⠉⠙⠚                 ║░
+▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡40.5 ▼1.09╞═╗░
+░║T      36.7 °C  ▇█▆▇▆▅▄▃▄▃▃▄▄▃▂▁▁▂▄ ✓          ║║49.54┤                                                             ║░
+░║pH     7.19     ▄▃▂▁▃▃▃▁▅▇▇▇▇▆▆█▇▇▄ ✓          ║║     │     ⣀⣀⣠⢤⡀⣀⣀                                                 ║▒
+░║DO     40.5 %   ▂▄▄▆▇▆▅▆▅█▆▅▅▅▄▄▄▁▁ ⚠ LOW      ║║   45┤╌ ╌⣰⠶⠃╌ ╌⠙⠋⠉⠙⠦⢤⣀⣀⣤⡀ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌║░
+░║RPM     211 rpm ▇▆▇█▇▇▇▆▆▅▅▅▅▄▃▃▂▁▁ ✓          ║║     │ ⣀⣀⡇           ⠉  ⠙⠋⢧⣤⢀⡀                             ⣠⣄⣀⣤⣀⣀  ║░
+░║OD     1.24     ▆▅▄▆█▅▆▃▃▂▁▃▃▃▄▅▅▆▆ ✓          ║║     │⠼⠁                   ⠈⠉⠉⠙⢦⡀     ⣀⡀             ⣠⣴⠚⠉⠙⠋⠁⠈⠉⠁⠈⠉⠉⠧║▒
+░║P     102.6 kPa █▆▄▃▁▁▂▂▃▄▅▄▃▂▁▃▄▃▃ ✓          ║║     │                          ⠙⡆ ⢠⠤⠶⠇⠹⣄⡀  ⢠⠤⠖⠒⠦⣄⣀⡤⣴⠃             ║░
+░║⚙ rule R7 fired → valve.o2 38.8→43.8           ║║36.74┤                           ⠉⠙⠋     ⠛⠓⠛⠋     ⠉                ║░
 ▒╚═══════════════════════════════════════════════╝║     │                                                             ║▒
 ▒╭─┤BR-02 «Caladan»├────────────────────┤◐ IDLE├─╮║     │                                                             ║░
-░│T      22.4 °C  ▆▃▁▂▃▄▂▂▃▄▃▅█▇▅▃▄▂▄ ·          │║     │                                                             ║░
-░│pH     6.81     █▆▅▅▆▆▅▅▅▅▃▃▃▃▃▃▂▁▁ ·          │║     │                                                             ║▒
-░│DO     96.6 %   ▂▃▄▂▁▁▂▁▃▃▃▅▄▆▆▇▇▇█ ·          │║     │                                                             ║░
-░│RPM       0 rpm ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·          │║26.99┤                                                             ║░
-░│OD     1.23     █▄▆▅▄▁▂▃▆▅▅▆▅▅▅▅▃▂▅ ·          │║     └┬───────────┬───────────┬───────────┬───────────┬───────────┬║▒
-░│P     100.8 kPa ▇▆█▇▆▅▄▅▅▆▄▃▂▃▃▂▂▂▁ ·          │║      −30s                                                      now║░
+░│T      22.4 °C  ▁▄▅▇▆▅▃▄▃▁▃▅▇▇▆▄▄█▇ ·          │║     │                                                             ║░
+░│pH     6.89     █▇▅▅▅▄▃▂▂▃▃▂▃▃▁▁▁▂▂ ·          │║     │                                                             ║▒
+░│DO     90.7 %   █▆▅▄▃▁▅▃▄▃▂▃▁▁▄▅▅▂▁ ·          │║     │                                                             ║░
+░│RPM       0 rpm ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·          │║23.94┤                                                             ║░
+░│OD     1.23     ▄▄▇▄▁▁▁▁▅▇▇▅█▆▅▃▄▆▇ ·          │║     └┬───────────┬───────────┬───────────┬───────────┬───────────┬║▒
+░│P     102.1 kPa █▆▅▅▄▆▅▄▃▃▃▃▂▂▂▁▁▁▁ ·          │║      −30s                                                      now║░
 ░╰───────────────────────────────────────────────╯╚═══════════════════════════════════════════════════════════════════╝░
 ▒╭─┤BR-03 «Giedi»├─────────────────────┤✖ FAULT├─╮╭─┤⛬ EVENTS├────────────────────────────────────────────────────────╮▒
-▒│heartbeat lost 00:00:41 ♡♡                     ││20:11:56 ⚠ BR-01 DO 41.5% < 45 → valve.o2 65%                  △#16│░
-░│R9 → node in SAFE_STATE (heater off, valves sh…││20:11:56 ⚠ BR-01 DO 40.3% < 45 → valve.o2 60%                  △#14│░
-░│last root seen: ba15d936bf9e24dc…              ││20:11:56 ⚠ BR-01 DO 40.2% < 45 → valve.o2 55%                  △#12│▒
-░╰───────────────────────────────────────────────╯│20:11:56 ⚠ BR-01 DO 39.3% < 45 → valve.o2 50%                  △#10│░
-░╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│20:11:56 ⚠ BR-01 DO 37.2% < 45 → valve.o2 45%                   △#8│░
-░│T      30.1 °C  ▂▅▁▂▂▄▆▆▄█▅▃▅▅▇▄▅▅▅ ✓          ││20:11:56 ⚠ BR-01 DO 38.2% < 45 → valve.o2 40%                   △#6│▒
-░│pH     6.40     █▆▆▅▅▅▄▅▅▅▄▃▃▂▂▂▁▁▁ ✓          ││20:11:56 ⚠ BR-01 DO 39.6% < 45 → valve.o2 35%                   △#4│░
-░│DO     67.8 %   ▆▇▆▇█▇▅▅▇▇▆▅▄▂▂▁▁▁▁ ✓          ││20:11:56 ⚿ session open (mock · dev keys)                       △#2│░
-▒│RPM     175 rpm ▇▆▇█▆▇▅▄▃▃▄▆▆▅▅▄▃▂▁ ✓          ││                                                                   │▒
-▒│OD     1.20     █▆▃▄▂▄▆▆▄▃▃▂▄▃▂▃▂▃▁ ✓          ││                                                                   │░
-░│P     102.0 kPa ▇▇▇▆█▇▇▇▆▅▄▃▃▂▂▁▁▁▂ ✓          ││                                                                   │░
+▒│heartbeat lost 00:00:41 ♡♡                     ││18:05:38 ⚠ R7 BR-01 DO 41.51 (DO < 45) → valve.o2 38.8→43.8    △#20│░
+░│R9 → node in SAFE_STATE (heater off, valves sh…││18:05:38 ⚠ R7 BR-01 DO 39.02 (DO < 45) → valve.o2 34.4→39.4    △#18│░
+░│last root seen: ba15d936bf9e24dc…              ││18:05:38 ⚠ R9 BR-03 → SAFE_STATE · heater/valve/agitator off   △#16│▒
+░╰───────────────────────────────────────────────╯│18:05:38 ⚠ R7 BR-01 DO 38.73 (DO < 45) → valve.o2 30→35        △#14│░
+░╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│18:05:38 ⚠ R1 BR-01 T 37.53 (T > 37.5) → heater.duty 50→40     △#12│░
+░│T      30.0 °C  ▇█▇▆▆▅▃▄▃▂▃▁▁▁▂▂▁▂▂ ✓          ││18:05:38 ✎ files: 0 documents in vault 8d3d13e6 · blake3(set…  △#10│▒
+░│pH     6.92     ▇█▇▆▇▆▆▆▆▆▅▅▄▄▃▃▃▂▁ ✓          ││18:05:38 ⌂ vault created via slot 0 (keyfile "dev keyfile (IN…  △#8│░
+░│DO     70.9 %   ▇▆▆▅▆▇▅▇█▇▅▅▄▂▂▁▁▁▁ ✓          ││18:05:38 ⚙ rule table pushed · 5 rules · 72 B · sha256 361289…  △#6│░
+▒│RPM     173 rpm █▇▇▇▃▃▂▂▄▃▃▂▁▂▅▆▆▆▆ ✓          ││18:05:38 § rulebook created: /tmp/TestDump1982645466/013/rule…  △#4│▒
+▒│OD     1.21     ▇█▇▆▆▅▆▅▅▄▄▃▃▃▂▁▁▁▁ ✓          ││18:05:38 ⚿ session open (mock) · sealing to dev eon key (no c…  △#2│░
+░│P     100.8 kPa ▇▇█▇▇▆▆▇▇▆▅▃▃▃▄▄▄▁▁ ✓          ││                                                                   │░
 ░╰───────────────────────────────────────────────╯│                                                                   │▒
 ░                                                 ╰───────────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄-01 RPM 228rpm ▼ │ BR-02 T 22.4°C ▲ │ BR-02 pH 6.81 ▼ │ BR-02 DO 96.6% ▲ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
-░║△ MMR b159…c675 · 16 leaves · 1 peak · ⛓ local only │ ♥ UDP 12 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off       ║░
+░║◄◄-01 RPM 211rpm ▼ │ BR-02 T 22.4°C ▲ │ BR-02 pH 6.89 ▼ │ BR-02 DO 90.7% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR 55b3…bed4 · 20 leaves · 2 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ ◆ Dashboard  ↑↓ reactor · ←→ metric · ⏎ open reactor   │   d r u f l e h s views · ^P palette · t theme · m mode · x…▒
+▒ ◆ Dashboard  ↑↓ reactor · ←→ metric · ⏎ open reactor   │   1-8/hl views · jk gg G move · : cmd · ^P palette · t them…▒
 
 ━━━ I UsE vIm bTw · DASH ━━━
-░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════════╡EON Ⅳ ☾ "The Long Sand" · 2026-12-18 20:11:56╞═╗▒
-░║ 1 dashboard │ 2 reactors │ 3 rules │ 4 files │ 5 ledger │ 6 eon │ 7 haystack │ 8 settings                          ║░
+░╔═╡✦ Q-SLIMS ✦╞══════════════════════════════════════════════════╡EON ☾ dev key · no ceremony · 2026-12-20 18:05:38╞═╗▒
+░║ 1 dashboard │ 2 reactors │ 3 rules │ 4 files │ 5 ledger │ 6 eon │ 7 haystack │ 8 link │ 9 settings                 ║░
 ░║ MODE F9   ① Boomer ━━ ② Guided ━━ ③ Normal ━━ ④ Pro ━━ ⑤ I UsE vIm bTw                         THEME F10 ‹templeos›║░
 ▒╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝▒
-▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡39.9 ▼4.87╞═╗░
-░║T      36.9 °C  █▇▆▅▅▄▄▄▄▄▃▄▃▃▂▁▁▁▁ ✓          ║║51.81┤                                                             ║░
-░║pH     7.00     ▇▇▇▆▆█▆▆▅▄▄▃▁▁▂▃▂▂▁ ✓          ║║     │                        ⣠⢤⣀⣀⣠⢤  ⣤                            ║▒
-░║DO     39.9 %   ▇█▇▅▅▄▃▃▂▁▁▁▂▂▂▂▂▂▁ ⚠ LOW      ║║     │          ⣠⣤⠖⠒⠲⠖⠻⠴⠚⠳⣄⣶⡤⠼⠁⠈⠁ ⠉⠈⠉⠿⠙⣦⡄⢀⣀ ⣤⡀                     ║░
-░║RPM     222 rpm ▇█▆▅▄▃▃▃▂▁▂▂▁▁▂▂▂▁▁ ✓          ║║   45┤╌ ╌ ╌ ╌ ╌⣸⠁ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌⠉⠛⠉⠘⠶⠃⠉⢧⣀⡀ ⢀⡴⠾⠓⠦⠤⣄⣀╌ ╌ ╌ ╌ ╌║░
-░║OD     1.22     ▇▇▇▇▅▆▅▅▅▇█▅▃▃▃▂▁▃▂ ✓          ║║     │      ⢰⠚⠉⠁                                ⢹⡴⠋     ⠈⠙⠛⡆       ║▒
-░║P     101.8 kPa █▆▆▇▆▄▄▄▅▃▃▂▁▁▃▁▁▁▁ ✓          ║║     │ ⣰⠦⠶⣤⠟⠋                                              ⠙⢲⣀     ║░
-░║⚙ rule R7 fired → O₂ valve +5%                 ║║40.16┤⠴⠃                                                     ⠘⣦⠖⠛⠒⠻║░
+▒╔═╡BR-01 «Arrakis»╞═════════════════╡● RUNNING╞═╗╔═╡⟪ Diss. O₂ % ⟫ BR-01╞═══════════════════════════════╡41.0 ▼6.74╞═╗░
+░║T      37.0 °C  █▇▇▆▅▅▅▄▃▃▂▂▁▁▁▁▁▁▁ ✓          ║║52.38┤                                                             ║░
+░║pH     7.00     ▅▇█▇▆▅▄▄▄▅▄▂▃▂▁▁▁▁▂ ✓          ║║     │                                                ⢠⠤⣄          ║▒
+░║DO     41.0 %   █▇▆▇▆▅▅▅▅▄▄▄▄▄▂▁▁▁▁ ⚠ LOW      ║║     │                                        ⢠⣄⡤⣄⡖⠒⠶⠚⠉ ⠘⠋⠓⠲⣄⣀     ║░
+░║RPM     221 rpm ▅▃▅▅▄▃▃▅▆█▅▃▂▃▁▁▂▃▁ ✓          ║║   45┤╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ╌ ⢀⡤⠴⠛⠲⠖⠋ ╌ ╌ ╌ ╌ ╌ ╌ ⠉⠈⠳⠴⢦ ╌║░
+░║OD     1.16     ▇▆▇█▇▇▆▅▅▆▅▅▃▃▂▃▂▁▁ ✓          ║║     │⢀⡖⢦⣠⡄  ⣠⠖⣦⣄⣀⡴⣆⣀⡴⠲⣄⡀             ⣀⣠⠏                       ⠈⠧⢤║▒
+░║P     102.1 kPa █▇▃▄▆▄▃▃▁▂▁▂▃▅▄▄▃▃▆ ✓          ║║     │⠉   ⠛⠉⠉⠁  ⠈⠁  ⠉   ⠧⠤⡄ ⢀⣀⣀⡤⠤⠏⠓⠒⠻⠖⠃⠉                           ║░
+░║⚙ rule R7 fired → valve.o2 30→35               ║║37.08┤                    ⠉⠛⠉ ⠈⠁                                   ║░
 ▒╚═══════════════════════════════════════════════╝║     │                                                             ║▒
 ▒╭─┤BR-02 «Caladan»├────────────────────┤◐ IDLE├─╮║     │                                                             ║░
-░│T      22.7 °C  ▁▂▃▅▄▅▇▇█▆▄▃▃▄▃▁▁▂▂ ·          │║     │                                                             ║░
-░│pH     6.90     ▇█▆▆▆▄▄▃▂▂▂▂▁▁▁▁▁▁▁ ·          │║     │                                                             ║▒
-░│DO     89.1 %   ▆▇▇▆▇▇█▇▇▆▇▅▃▃▃▂▂▁▁ ·          │║     │                                                             ║░
-░│RPM       0 rpm ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·          │║ 28.5┤                                                             ║░
-░│OD     1.24     ▂▃▃▃▂▂▁▁▂▁▂▅▅▅▆▆▇█▇ ·          │║     └┬───────────┬───────────┬───────────┬───────────┬───────────┬║▒
-░│P     101.6 kPa █▇▇▆▇▆▆▆▆▅▄▄▃▄▃▃▃▂▁ ·          │║      −30s                                                      now║░
+░│T      22.3 °C  ▇█▆▆▆▄▂▃▅▅▆▇▇▇▆▅▃▃▁ ·          │║     │                                                             ║░
+░│pH     6.96     ▄▆▆█▇▆▇▇▃▂▂▂▁▂▃▄▃▂▂ ·          │║     │                                                             ║▒
+░│DO     92.6 %   █▆▅▆▅▆▃▃▃▂▁▁▁▂▁▁▁▁▁ ·          │║     │                                                             ║░
+░│RPM       0 rpm ▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁ ·          │║21.77┤                                                             ║░
+░│OD     1.22     █▆▅▅▆▅▆▇▅▃▂▁▁▁▂▃▅▆▅ ·          │║     └┬───────────┬───────────┬───────────┬───────────┬───────────┬║▒
+░│P     102.1 kPa █▇▆▄▅▅▆▅▆▅▄▁▁▁▃▅▅▅▃ ·          │║      −30s                                                      now║░
 ░╰───────────────────────────────────────────────╯╚═══════════════════════════════════════════════════════════════════╝░
 ▒╭─┤BR-03 «Giedi»├─────────────────────┤✖ FAULT├─╮╭─┤⛬ EVENTS├────────────────────────────────────────────────────────╮▒
-▒│heartbeat lost 00:00:41 ♡♡                     ││20:11:56 ⚠ BR-01 DO 40.1% < 45 → valve.o2 50%                  △#10│░
-░│R9 → node in SAFE_STATE (heater off, valves sh…││20:11:56 ⚠ BR-01 DO 41.2% < 45 → valve.o2 45%                   △#8│░
-░│last root seen: ba15d936bf9e24dc…              ││20:11:56 ⚠ BR-01 DO 44.8% < 45 → valve.o2 40%                   △#6│▒
-░╰───────────────────────────────────────────────╯│20:11:56 ⚠ BR-01 DO 43.4% < 45 → valve.o2 35%                   △#4│░
-░╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│20:11:56 ⚿ session open (mock · dev keys)                       △#2│░
-░│T      29.9 °C  █▆▆▅▅▃▃▃▂▂▃▃▂▃▂▂▁▂▁ ✓          ││                                                                   │▒
-░│pH     6.46     █▆▆▆▂▃▄▄▇▆▇▅▃▅▃▃▄▃▁ ✓          ││                                                                   │░
-░│DO     72.7 %   ▆▇▇█▇▇▇▅▄▂▁▁▁▁▁▂▂▂▂ ✓          ││                                                                   │░
-▒│RPM     181 rpm ▇█▇▇▆▆▅▃▂▃▄▄▃▂▁▁▁▁▁ ✓          ││                                                                   │▒
-▒│OD     1.22     ▅▃▁▁▂▄▃▂▃▂▆▆█▅▅▆▅▆▇ ✓          ││                                                                   │░
-░│P     100.7 kPa █▆▇▅▅▂▁▁▃▇▄▆▂▃▃▃▂▆▆ ✓          ││                                                                   │░
+▒│heartbeat lost 00:00:41 ♡♡                     ││18:05:38 ⚠ R9 BR-03 → SAFE_STATE · heater/valve/agitator off   △#14│░
+░│R9 → node in SAFE_STATE (heater off, valves sh…││18:05:38 ⚠ R7 BR-01 DO 39.93 (DO < 45) → valve.o2 30→35        △#12│░
+░│last root seen: ba15d936bf9e24dc…              ││18:05:38 ✎ files: 0 documents in vault 86f8914f · blake3(set…  △#10│▒
+░╰───────────────────────────────────────────────╯│18:05:38 ⌂ vault created via slot 0 (keyfile "dev keyfile (IN…  △#8│░
+░╭─┤BR-04 «Ix»├──────────────────────┤● RUNNING├─╮│18:05:38 ⚙ rule table pushed · 5 rules · 72 B · sha256 361289…  △#6│░
+░│T      30.1 °C  █▇▆▆▆▆▆▅▅▅▄▃▂▂▂▂▁▁▂ ✓          ││18:05:38 § rulebook created: /tmp/TestDump1982645466/014/rule…  △#4│▒
+░│pH     6.98     ▅▆█▇▇▇▄▅▄▃▁▁▁▁▃▂▂▃▁ ✓          ││18:05:38 ⚿ session open (mock) · sealing to dev eon key (no c…  △#2│░
+░│DO     67.8 %   ▇█▇▅▄▅▄▂▁▂▃▃▂▂▂▁▁▁▂ ✓          ││                                                                   │░
+▒│RPM     176 rpm ▇▇▇▇█▆▆▆▇▆▆▆▆▆▄▄▃▂▁ ✓          ││                                                                   │▒
+▒│OD     1.21     ▇▇▆▅▆▇█▄▅▇▆▇▆▅▇▅▅▂▁ ✓          ││                                                                   │░
+░│P     101.4 kPa ▇▇▆█▅▄▂▂▃▇▇▆▆▃▂▁▁▁▂ ✓          ││                                                                   │░
 ░╰───────────────────────────────────────────────╯│                                                                   │▒
 ░                                                 ╰───────────────────────────────────────────────────────────────────╯░
 ░╔════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╗░
-░║◄◄-01 RPM 222rpm ▼ │ BR-02 T 22.7°C ▼ │ BR-02 pH 6.90 ▼ │ BR-02 DO 89.1% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
-░║△ MMR 87c0…98dc · 10 leaves · 2 peaks · ⛓ local only │ ♥ UDP 8 ms │ ≋ chaff 30% │ ⚿ TLS1.3+MLKEM │ ML-DSA off       ║░
+░║◄◄-01 RPM 221rpm ▼ │ BR-02 T 22.3°C ▼ │ BR-02 pH 6.96 ▼ │ BR-02 DO 92.6% ▼ │ BR-02 RPM 0rpm ═ │ BR-03 ✖ NO HEARTBEAT║▒
+░║△ MMR f934…c340 · 14 leaves · 3 peaks · ⛓ local only │ ♡ not joined │ ≋ chaff 30% (when joined, the server decides)…║░
 ░╚════════════════════════════════════════════════════════════════════════════════════════════════════════════════════╝░
-▒ NORMAL  dash [BR-01]                                                                               leaf 10  1,1  All ▒
+▒ NORMAL  dash [BR-01]                                                                               leaf 14  1,1  All ▒

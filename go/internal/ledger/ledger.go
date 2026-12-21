@@ -284,42 +284,83 @@ func (l *Ledger) cut(off int64, why, suffix string) error {
 // Append seals the entry to every recipient, writes it, adds both leaves.
 // Seq and (if zero) Time are filled in by the ledger.
 func (l *Ledger) Append(e Entry) (Receipt, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	e.Seq = uint64(len(l.offsets))
-	if e.Time.IsZero() {
-		e.Time = l.now()
-	}
-	open, _ := e.MarshalBinary()
-	defer qhash.Wipe(open)
-	aad := binary.BigEndian.AppendUint64(nil, e.Seq)
-	env, err := hybrid.Seal(open, aad, l.recipients...)
+	rs, err := l.AppendBatch([]Entry{e})
 	if err != nil {
 		return Receipt{}, err
 	}
-	oh, ch := qhash.Fast(open), qhash.Fast(env)
-	n := 8 + 32 + len(env) + 8
-	rec := binary.BigEndian.AppendUint32(nil, uint32(n))
-	rec = binary.BigEndian.AppendUint64(rec, e.Seq)
-	rec = append(rec, oh[:]...)
-	rec = append(rec, env...)
-	rec = append(rec, check(e.Seq, oh, env)...)
-	if _, err := l.f.WriteAt(rec, l.end); err != nil {
-		return Receipt{}, err
+	return rs[0], nil
+}
+
+// AppendBatch is Append for a burst of entries: same record format, seq order
+// and two leaves per entry, but one lock and one fsync for the whole batch.
+// On any write/sync error nothing is committed and the file is cut back.
+func (l *Ledger) AppendBatch(entries []Entry) ([]Receipt, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	type rec struct {
+		rec    []byte
+		oh, ch qhash.Sum
+		seq    uint64
+	}
+	prepared := make([]rec, len(entries))
+	var buf []byte
+	baseSeq := uint64(len(l.offsets))
+	for i := range entries {
+		e := entries[i]
+		e.Seq = baseSeq + uint64(i)
+		if e.Time.IsZero() {
+			e.Time = l.now()
+		}
+		open, _ := e.MarshalBinary()
+		oh := qhash.Fast(open)
+		aad := binary.BigEndian.AppendUint64(nil, e.Seq)
+		env, err := hybrid.Seal(open, aad, l.recipients...)
+		qhash.Wipe(open)
+		if err != nil {
+			return nil, err
+		}
+		ch := qhash.Fast(env)
+		n := 8 + 32 + len(env) + 8
+		r := binary.BigEndian.AppendUint32(nil, uint32(n))
+		r = binary.BigEndian.AppendUint64(r, e.Seq)
+		r = append(r, oh[:]...)
+		r = append(r, env...)
+		r = append(r, check(e.Seq, oh, env)...)
+		prepared[i] = rec{r, oh, ch, e.Seq}
+		buf = append(buf, r...)
+	}
+	start := l.end
+	if _, err := l.f.WriteAt(buf, start); err != nil {
+		if terr := l.f.Truncate(start); terr != nil {
+			return nil, errors.Join(err, terr)
+		}
+		return nil, err
 	}
 	if l.Sync {
 		if err := l.f.Sync(); err != nil {
-			return Receipt{}, err
+			if terr := l.f.Truncate(start); terr != nil {
+				return nil, errors.Join(err, terr)
+			}
+			return nil, err
 		}
 	}
-	l.offsets = append(l.offsets, l.end)
-	l.openHashes = append(l.openHashes, oh)
-	l.cipherHashes = append(l.cipherHashes, ch)
-	l.end += int64(len(rec))
-	ol := l.m.Append(oh)
-	cl := l.m.Append(ch)
-	return Receipt{Seq: e.Seq, OpenLeaf: ol, CipherLeaf: cl, OpenHash: oh, CipherHash: ch,
-		Root: l.m.Root(), Leaves: l.m.Leaves()}, nil
+	out := make([]Receipt, len(prepared))
+	off := start
+	for i, p := range prepared {
+		l.offsets = append(l.offsets, off)
+		l.openHashes = append(l.openHashes, p.oh)
+		l.cipherHashes = append(l.cipherHashes, p.ch)
+		off += int64(len(p.rec))
+		l.end = off
+		ol := l.m.Append(p.oh)
+		cl := l.m.Append(p.ch)
+		out[i] = Receipt{Seq: p.seq, OpenLeaf: ol, CipherLeaf: cl, OpenHash: p.oh, CipherHash: p.ch,
+			Root: l.m.Root(), Leaves: l.m.Leaves()}
+	}
+	return out, nil
 }
 
 func (l *Ledger) Root() qhash.Sum { l.mu.Lock(); defer l.mu.Unlock(); return l.m.Root() }
