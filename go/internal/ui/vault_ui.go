@@ -102,6 +102,7 @@ type unlockMsg struct {
 	v    *vault.Vault
 	slot int
 	err  error
+	how  string // "" or "fido2" (context for friendlier errors)
 }
 
 func (m *Model) busyStart(what string) { m.busy = what }
@@ -128,7 +129,7 @@ func unlockCmd(dir string, kind vault.Kind, secret []byte) tea.Cmd {
 		} else {
 			v, n, err = l.Unlock(kind, secret)
 		}
-		return unlockMsg{v, n, err}
+		return unlockMsg{v: v, slot: n, err: err}
 	}
 }
 
@@ -166,6 +167,18 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 			m.say("already unlocked")
 			return nil, true
 		}
+		if len(f) >= 2 && f[1] == "fido2" {
+			if !fido2Compiled {
+				m.say("✖ " + fido2BuildHint)
+				return nil, true
+			}
+			if len(f) > 2 {
+				m.say("✖ the PIN is asked in a hidden prompt; don't type it on the command line (commands are logged)")
+				return nil, true
+			}
+			m.fido2UnlockPrompt(sim.VaultDir)
+			return nil, true
+		}
 		if len(f) >= 2 && f[1] == "haystack" {
 			if len(m.rcSecret) == 0 {
 				m.say("no recovered haystack secret: :haystack recover DIR first")
@@ -193,13 +206,19 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 		return nil, true
 	case "slot":
 		if len(f) < 2 {
-			m.say("usage: :slot add password|diceware|keyfile PATH|haystack [label] · :slot rm N")
+			m.say("usage: :slot add password|diceware|keyfile PATH|haystack|fido2 [label] · :slot rm N")
 			return nil, true
 		}
 		if !need() {
 			return nil, true
 		}
 		switch {
+		case f[1] == "add" && len(f) >= 3 && f[2] == "fido2":
+			if !fido2Compiled {
+				m.say("✖ " + fido2BuildHint)
+				return nil, true
+			}
+			m.fido2AddPrompt(sim.Vault, label(3, "fido2 passkey"))
 		case f[1] == "add" && len(f) >= 3 && f[2] == "haystack":
 			if len(m.rcSecret) == 0 {
 				m.say("no recovered haystack secret: :haystack recover DIR first")
@@ -250,7 +269,7 @@ func (m *Model) vaultCmd(f []string) (tea.Cmd, bool) {
 			}
 			m.confirm = "slot:rm:" + f[2]
 		default:
-			m.say("usage: :slot add password|diceware|keyfile PATH|haystack [label] · :slot rm N")
+			m.say("usage: :slot add password|diceware|keyfile PATH|haystack|fido2 [label] · :slot rm N")
 		}
 		return nil, true
 	}
@@ -263,7 +282,7 @@ func (m *Model) vaultMsg(msg tea.Msg) {
 		m.busy = ""
 		if msg.err != nil {
 			m.reveal = ""
-			m.say("✖ " + msg.err.Error())
+			m.say("✖ " + fido2ErrText(msg.err))
 			return
 		}
 		m.Sim.SlotAdded(msg.n, msg.how)
@@ -271,8 +290,9 @@ func (m *Model) vaultMsg(msg tea.Msg) {
 	case unlockMsg:
 		m.busy = ""
 		if msg.err != nil {
-			m.say("✖ " + msg.err.Error())
-			m.Sim.AddLeaf("⌂", "vault unlock FAILED: "+msg.err.Error())
+			detail := unlockErrText(msg.err, msg.how)
+			m.say("✖ " + detail)
+			m.Sim.AddLeaf("⌂", "vault unlock FAILED: "+detail)
 			return
 		}
 		m.Sim.Unlocked(msg.v, msg.slot)
@@ -305,17 +325,35 @@ func (m *Model) vaultPanel(lw int) Lines {
 	s := m.S
 	sim := m.Sim
 	if sim.Vault == nil {
-		return Lines{s.Err.Render(" ⌂ VAULT LOCKED"), s.Base.Render(" :unlock  (or :unlock keyfile PATH)")}
+		return Lines{
+			s.Err.Render(" ⌂ VAULT LOCKED"),
+			s.Base.Render(s.fit(" :unlock  (or :unlock fido2 · :unlock keyfile PATH · :unlock haystack)", lw-2)),
+			s.Dim.Render(s.fit(" passkey unlock:  :unlock fido2  (touch + hidden PIN)  ·  needs -tags fido2", lw-2)),
+		}
 	}
 	slots := sim.Vault.Slots()
 	out := Lines{s.Ok.Render(" ⌂ ") + s.Bold.Render(fmt.Sprintf("vault %s", sim.Vault.UUID()[:8])) +
 		s.Dim.Render(fmt.Sprintf(" · %d/%d slots", len(slots), vault.Slots))}
+	hasFIDO2, onlyKeyfile := false, len(slots) > 0
 	for _, si := range slots {
 		k := si.Kind.String()
+		if si.Kind == vault.FIDO2 {
+			hasFIDO2 = true
+		}
+		if si.Kind != vault.Keyfile {
+			onlyKeyfile = false
+		}
 		out = append(out, s.Dim.Render(fmt.Sprintf("  %2d ", si.N))+s.Base.Render(s.fit(fmt.Sprintf("%-8s %s", k, si.Label), lw-7)))
 	}
+	if hasFIDO2 {
+		out = append(out, s.Dim.Render(s.fit("   passkey: :unlock fido2 (touch+PIN)", lw-2)))
+	}
 	if !sim.HasPassword() {
-		out = append(out, s.Warn.Render(" ⚠ keyfile only. add a passphrase:"), s.Key.Render("   :slot add diceware"))
+		if onlyKeyfile {
+			out = append(out, s.Warn.Render(" ⚠ keyfile only. add a passphrase:"), s.Key.Render("   :slot add diceware"))
+		} else {
+			out = append(out, s.Warn.Render(" ⚠ no passphrase slot. add one:"), s.Key.Render("   :slot add diceware · :slot add fido2"))
+		}
 	}
 	if sim.PlainLeft != "" {
 		out = append(out, s.Warn.Render(" ⚠ old plaintext copy left at"), s.Dim.Render(s.fit("   "+sim.PlainLeft, lw-2)), s.Dim.Render("   check it, then delete it"))

@@ -147,6 +147,10 @@ type Sim struct {
 	Ring    *ring.Ring // blind PK_EON-wrapped log ring (nil = disabled)
 	dataDir string
 
+	// BeforeAppend, if set, runs before every ledger batch (the UI flushes
+	// coalesced local notes here so non-local entries keep their order).
+	BeforeAppend func()
+
 	t, lastRun int
 }
 
@@ -287,23 +291,48 @@ func (s *Sim) AddEntry(icon, text string, attach []byte) {
 	if attach != nil {
 		body = append(append(body, "\n\n"...), attach...)
 	}
-	r, err := s.L.Append(ledger.Entry{Origin: s.Origin, Actor: "operator", Kind: kind, Body: body})
+	s.AddEntries([]ledger.Entry{{Origin: s.Origin, Actor: "operator", Kind: kind, Body: body}})
+}
+
+// AddEntries appends a burst in ONE ledger batch (one lock, one fsync):
+// one event per receipt, one ring mirror per sealed envelope, in seq order.
+func (s *Sim) AddEntries(entries []ledger.Entry) []ledger.Receipt {
+	if len(entries) == 0 {
+		return nil
+	}
+	if s.BeforeAppend != nil {
+		s.BeforeAppend()
+	}
+	es := append([]ledger.Entry(nil), entries...)
+	for i := range es {
+		if es[i].Origin == "" {
+			es[i].Origin = s.Origin
+		}
+		if es[i].Actor == "" {
+			es[i].Actor = "operator"
+		}
+	}
+	rs, err := s.L.AppendBatch(es)
 	if err != nil {
 		s.Err = err
-		return
+		return nil
 	}
-	s.push(Event{At: time.Now(), Icon: icon, Text: text, Seq: r.Seq, Leaf: r.Leaves,
-		OpenHash: r.OpenHash, CipherHash: r.CipherHash})
-	if s.Ring != nil {
-		env, err := s.L.Cipher(r.Seq)
-		if err != nil {
-			s.Err = fmt.Errorf("ring mirror: %w", err)
-			return
-		}
-		if _, err := s.Ring.Append(env); err != nil {
-			s.Err = fmt.Errorf("ring append: %w", err)
+	for i, r := range rs {
+		text, _, _ := strings.Cut(string(es[i].Body), "\n")
+		s.push(Event{At: time.Now(), Icon: iconFor(es[i].Kind), Text: text, Seq: r.Seq, Leaf: r.Leaves,
+			OpenHash: r.OpenHash, CipherHash: r.CipherHash})
+		if s.Ring != nil {
+			env, err := s.L.Cipher(r.Seq)
+			if err != nil {
+				s.Err = fmt.Errorf("ring mirror: %w", err)
+				return rs
+			}
+			if _, err := s.Ring.Append(env); err != nil {
+				s.Err = fmt.Errorf("ring append: %w", err)
+			}
 		}
 	}
+	return rs
 }
 
 // RingStats: live blind-ring counters (ok=false when no ring is configured).

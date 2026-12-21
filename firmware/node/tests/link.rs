@@ -2,6 +2,7 @@
 //! sealed UDP, replay window, heartbeat/chaff state machine, QRUL table
 //! apply, wire framing and hardware calibration/duty mapping.
 
+#[allow(dead_code)]
 mod data {
     include!("data/link_vectors.rs");
 }

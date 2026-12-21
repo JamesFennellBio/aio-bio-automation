@@ -67,7 +67,13 @@ RUST CRATES — firmware/esp32 (actually built now; see firmware/README.md)
                             universal-hash 0.5.1/crypto-common 0.1.7/generic-array 0.14.7/
                             inout 0.1.4/subtle 2.6.1/zeroize 1.9.2/opaque-debug 0.3.1 +
                             arrayvec 0.7.9/cfg-if 1.0.5/constant_time_eq 0.6.2.
-                            NO TLS/ML-KEM/ML-DSA/Wi-Fi crate yet (LinkTransport hook).
+  curve25519-dalek =4.1.3    node only: Ed25519ctx rule-table signature verify
+                            (no_std/no_alloc, default-features=false; no precomputed)
+  sha2 =0.10.9               node only: SHA-512 for Ed25519ctx (no_std)
+                            transitive: fiat-crypto 0.2.9/cpufeatures 0.2.17/digest 0.10.7/
+                            block-buffer 0.10.4/typenum 1.20.0 + prior graph; esp32 lock
+                            also pins libc 0.2.191 (local cache). NO TLS/ML-KEM/ML-DSA/
+                            Wi-Fi crate yet (hooks documented in firmware/README.md).
   Cargo.lock pins esp-rom-sys 0.1.5, esp-metadata-generated 0.5.3, esp32c6 0.24.0,
                              esp32c3 0.33.0 (MSRV-safe transitive graph)
   PLANNED later (not added): ml-kem (RustCrypto), chacha20poly1305, blake3 no_std,

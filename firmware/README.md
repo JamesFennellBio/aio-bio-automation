@@ -9,11 +9,12 @@ with the same fail-closed fixed-point semantics as the Go VM.
 firmware/
   qrul/                  no_std, zero-dep, zero-unsafe QRUL decoder + VM (+ host tests)
   node/                  no_std node core: sealed UDP / heartbeat+chaff / wire framing /
-                         signed+pulled QRUL table store / ADC+PWM calibration (+ host tests)
+                         Ed25519ctx signed QRUL table verify + store / ADC+PWM calibration (+ host tests)
   esp32/                 esp-hal 1.2.3 firmware for ESP32-C6 (default) / ESP32-C3
     table/default.qrul   flash-linked default table (generated from Go defaults)
+    table/default.qrul.signed  real Go sig envelope for the default table (boot verify)
   tools/vectors/         Go generator: Go rules -> Rust golden vectors + table
-  tools/linkvectors/     Go generator: Go qhash/transport/rules -> Rust link golden vectors
+  tools/linkvectors/     Go generator: Go qhash/transport/sig/rules -> Rust golden vectors
   README.md
 ```
 
@@ -28,17 +29,21 @@ firmware/
 | `node/src/udp.rs` | Exact Go-parity 512-byte sealed UDP datagram channel: ChaCha20-Poly1305 (fixed-buffer in-place), per-direction keys, 1024-wide replay window updated only after tag verifies, chaff packets. |
 | `node/src/kdf.rs` | BLAKE3 `derive_key` KDF matching Go `qhash.KDF32` (u32 BE length-prefixed materials), `qslims v1 udp c2s/s2c` session-key hooks. |
 | `node/src/link.rs` | `LinkTransport` trait + `NodeLink` heartbeat/chaff state machine: 16-byte `ts u64 ‖ seq u64` heartbeat, echoed ack → RTT + authenticated `HB` (fixed-point ×100 seconds), chaff share `pct/(100-pct)` paced pseudo-randomly, `NullTransport` (offline). |
+| `node/src/sig.rs` | Real no_std **Ed25519ctx** verification matching Go `crypto/ed25519.VerifyWithOptions{Context: purpose}` (RFC 8032 `dom2(0, ctx)` + SHA-512 + `curve25519-dalek`); Go `sig` wire parser (`flags u8 ‖ Ed25519[64] ‖ optional ML-DSA-65`); `RuleTableVerifier` (`TableVerifier` impl pinned to an Ed25519 key with purpose `"qslims v1 rule table"`). ML-DSA flag `0x01` fails closed (`SigError::UnsupportedMlDsa`) until an ML-DSA-65 verifier is linked. |
 | `node/src/table.rs` | `TableStore`: built-in/pulled/signed QRUL table apply, `Enc.Bytes(table)‖Enc.Bytes(sig)` parser, `TableVerifier` hook, decode + `validate()` fail-closed swap, never replaces on error. |
 | `node/src/wire.rs` | Control-channel wire packet framing (exact Go layout + BLAKE3 checksum), message type constants (`MRuleReq`/`MStatus`/`MRulePush`), `encode_packet`/`verify_packet`. |
 | `node/src/hardware.rs` | Pure pin map, LEDC PWM duty mapping (`actuator_duties`), ADC1 mV → fixed-point calibration, PCNT tach RPM conversion, `SAFE_STATE` forces 0%. |
 | `node/tests/link.rs` | Host tests: Go golden vectors (KDF, 512-B seal/open, wire frames, signed envelope), replay/auth, heartbeat/chaff + HB, table apply/reject paths, hardware calibration/duty mapping. |
+| `node/tests/sig.rs` | Host tests against real Go `internal/crypto/sig` vectors: Ed25519ctx valid, tampered table/signature, wrong purpose/context, bad flags/malformed wire, hybrid ML-DSA fail-closed, signed `TableStore` apply, ESP32 pinned key/embedded signed table match. |
 | `node/tests/data/link_vectors.rs` | Generated Go golden vectors (do not edit by hand; regenerate with `tools/linkvectors`). |
-| `esp32/src/main.rs` | Boot + 100 ms control loop: LEDC timer/channels, ADC1, PCNT, WDT, node `TableStore`, `qrul::step`, SAFE_STATE latch, PWM write, link poll (`HB` missing offline), heartbeat blink. |
+| `esp32/src/main.rs` | Boot + 100 ms control loop: LEDC timer/channels, ADC1, PCNT, WDT, signed `TableStore` boot verify (`RuleTableVerifier` + pinned key), `qrul::step`, SAFE_STATE latch, PWM write, link poll (`HB` missing offline), heartbeat blink. |
 | `esp32/src/board.rs` | `Board` trait + `EspBoard` hardware impl: LEDC PWM actuator channels, ADC1 calibrated sensor reads, PCNT tach, LED, TIMG0 watchdog. |
-| `esp32/src/table_source.rs` | `TableSource` trait; default returns flash-linked `table/default.qrul`. |
+| `esp32/src/pinned_key.rs` | Generated pinned Ed25519 rule-table verification key (do not edit; emitted by `tools/linkvectors`). |
+| `esp32/src/table_source.rs` | `TableSource` trait; default returns flash-linked `table/default.qrul` bytes and the signed push body `table/default.qrul.signed`. |
 | `esp32/table/default.qrul` | 72-byte Go default table (`R1,R2,R4,R7,R9`), included with `include_bytes!`. |
+| `esp32/table/default.qrul.signed` | 141-byte real Go `sig` body `Enc(table) ‖ Enc(sig)` (Ed25519ctx, purpose `"qslims v1 rule table"`), verified on boot. |
 | `tools/vectors/` | Go generator (`module qslims/fwtool`, replaces `qslims => ../../../go`) importing real `qslims/internal/rules`. |
-| `tools/linkvectors/` | Go generator (`module qslims/linktool`) importing real `qslims/internal/{crypto/qhash,transport,rules}`; emits `node/tests/data/link_vectors.rs`. |
+| `tools/linkvectors/` | Go generator (`module qslims/linktool`) importing real `qslims/internal/{crypto/qhash,crypto/sig,transport,rules}`; emits `node/tests/data/link_vectors.rs`, `esp32/table/default.qrul.signed`, `esp32/src/pinned_key.rs`. |
 
 ## QRUL format and Go-parity semantics
 
@@ -89,14 +94,21 @@ cd firmware/tools/linkvectors && go run .
 ```
 
 `tools/linkvectors` emits `firmware/node/tests/data/link_vectors.rs` from the
-real Go `qhash.KDF32`, `transport.Channel.Seal`/`Chaff`, `transport.WritePacket`,
-`transport.Enc`, and the Go default table. The Rust host tests assert byte-exact
+real Go `qhash.KDF32`, `sig.FromSeed`/`Sign`, `transport.Channel.Seal`/`Chaff`,
+`transport.WritePacket`, `transport.Enc`, and the Go default table, plus the
+ESP32 signed boot table and pinned key. The Rust host tests assert byte-exact
 parity for:
 - session-key derivation (BLAKE3-KDF c2s/s2c + multi-material length prefix),
 - 512-byte sealed heartbeat/chaff/ack datagrams (including ChaCha20-Poly1305
   nonce/AAD/layout/counter ordering),
 - control wire frames (`MRuleReq` empty, `MStatus` with default table),
-- signed push envelope (`Enc(table) ‖ Enc(sig)`) parsing.
+- signed push envelope (`Enc(table) ‖ Enc(sig)`) parsing,
+- real Go `sig` wire signatures over the default table:
+  - `flags=0 | Ed25519ctx[64]` accepted by the Rust verifier,
+  - `flags=0x01 | Ed25519[64] | ML-DSA-65[3309]` hybrid rejected fail-closed,
+  - wrong-purpose signature rejected as rule table (and accepted only under its
+    own context), tampered table/signature rejected, bad/unknown flags and
+    trailing/truncated bytes rejected.
 
 26 qrul vectors cover Go `TestEval`, clamping both ends, no-op suppression,
 all six comparisons around equality, unknown sensor/cmp/act fail-closed with
@@ -220,29 +232,57 @@ compiled for both RISC-V targets and host-tested:
   the `Option<NodeLink>`.
 - **What is NOT implemented here (hooks documented):** the network driver
   (Wi-Fi + UDP, e.g. `esp-wifi`/`embassy-net`) and the full TLS 1.3 +
-  ML-KEM-768/X25519 app handshake/signature verification. Those are large
-  dependency graphs; `qslims-node` exposes the exact session id/key enter
-  points, transport trait, and `TableVerifier` hook so the handshake layer can
-  be added without touching QRUL or safety code. No ML-KEM/TLS crates were
-  added to firmware (see dependency notes).
+  ML-KEM-768/X25519 app handshake/transcript-signature protocol. Those are
+  large dependency graphs; `qslims-node` exposes the exact session id/key
+  enter points, transport trait, and `TableVerifier` hook so the handshake
+  layer can be added without touching QRUL or safety code. Rule-table
+  Ed25519ctx verification is implemented (`node/src/sig.rs`); no ML-KEM/TLS/
+  ML-DSA crates were added to firmware (see dependency notes).
 
 ### Signed / pulled QRUL table apply
 
 `node/src/table.rs` (`TableStore`) integrates with the control-channel wire
 framing (`node/src/wire.rs`) and the QRUL VM:
 
-- **Boot:** `TableStore::load_builtin(table_bytes)` decodes + validates the
-  flash-linked default; errors fail closed (log + `software_reset()`).
+- **Boot:** the flash-linked signed body `table/default.qrul.signed`
+  (`Enc(table) ‖ Enc(sig)`) is applied through
+  `TableStore::apply_signed(body, &RuleTableVerifier)` (pinned Ed25519 key,
+  Ed25519ctx purpose `"qslims v1 rule table"`), then decoded + validated;
+  errors fail closed (log + `software_reset()`). `load_builtin(table_bytes)`
+  remains available for raw unsigned bytes/tests.
 - **Pulled table:** Go `MRuleReq` → `MStatus` body is raw QRUL bytes over the
   authenticated control channel (pinned PQ TLS + wire checksum);
   `TableStore::apply_pulled(raw)` enforces size ≤ 1671 B (`7 + 128×13`),
   `Table::decode`, and `Table::validate`, and swaps only on full success.
 - **Signed push:** `MRulePush` body is `Enc.Bytes(table) ‖ Enc.Bytes(sig)`
   (`u16 BE` length prefixes); `parse_signed_table` rejects bad/trailing frames,
-  `apply_signed(body, verifier)` calls the `TableVerifier` hook (verify with
-  pinned identity key and purpose `"qslims v1 rule table"`, algorithm
-  flags/Ed25519/ML-DSA handled by the verifier) and rejects if false; only then
-  decodes/validates/swaps. Any failure keeps the previous table active.
+  `apply_signed(body, verifier)` calls the `TableVerifier` hook and rejects if
+  it returns false; only then decodes/validates/swaps. Any failure keeps the
+  previous table active.
+- **Real verifier (`node/src/sig.rs`):** Go's `sig.Sign` uses
+  `ed25519.Sign(nil, msg, &ed25519.Options{Context: purpose})`. With a
+  non-empty context and zero hash, Go selects **Ed25519ctx** (RFC 8032 §5.1),
+  not plain Ed25519 and not Ed25519ph. `verify_ed25519_ctx` hashes
+  `dom2(0, ctx) = "SigEd25519 no Ed25519 collisions" ‖ 0x00 ‖ len(ctx) ‖ ctx`
+  before `R ‖ A ‖ M` in the challenge hash and checks `[S]B - [k]A == R`
+  (same variable-time equation as Go's `VerifyCtx`), using `curve25519-dalek`
+  + `sha2` (no_std, no alloc, zero unsafe in our source). `RuleTableVerifier`
+  pins the 32-byte Ed25519 key and always uses purpose
+  `"qslims v1 rule table"` (`kdf::PURPOSE_RULES`). Wire format is Go `sig`:
+  `flags u8 ‖ Ed25519 sig[64] ‖ (flags & 0x01) ML-DSA-65 sig`; unknown flags,
+  short signatures and trailing bytes (classic only) are rejected.
+- **ML-DSA policy (documented hook):** no ML-DSA-65 verify crate is linked
+  yet. Any signature with `flags & 0x01` is rejected fail-closed
+  (`SigError::UnsupportedMlDsa`) — we never ignore the PQ half and never accept
+  a classic-only downgrade of a hybrid signature. When an ML-DSA-65 verifier
+  is added, extend `verify_signature` to verify the trailing ML-DSA part too
+  (Go verifies **both** halves) and make the policy configurable per node.
+- **ESP32 boot wiring:** `main.rs` constructs `RuleTableVerifier` from the
+  generated pinned key (`pinned_key.rs`) and loads the embedded signed default
+  table via `TableStore::apply_signed(table/default.qrul.signed, &verifier)`;
+  any signature/frame/decode/validate error logs and resets the chip (fail
+  closed). The same `apply_signed` path accepts future control-channel
+  `MRulePush` pushes.
 - **Wire framing** (`wire.rs`): exact Go layout
   `sendertype u8 ‖ msgtype u8 ‖ msglen u32 BE ‖ msg ‖ checksum[32] ‖ epoch# u64 BE ‖ eon# u32 BE`,
   checksum = BLAKE3-256 over `"qslims v1 wire packet"` raw bytes + sender +
@@ -261,9 +301,15 @@ framing (`node/src/wire.rs`) and the QRUL VM:
   PCNT tach, TIMG0 watchdog), then enables TIMG0's main watchdog
   (`MwdtStage::Stage0`, 5000 ms, reset-system). Any LEDC/ADC/pin init error
   resets the chip (fail closed).
-- Table source: `EmbeddedTable` returns the 72-byte `table/default.qrul`
-  linked in flash `.rodata` (`include_bytes!`). `TableStore` decodes + validates
-  at boot; any error logs and calls `software_reset()` (fails closed).
+- Table source: `EmbeddedTable` returns the 72-byte `table/default.qrul` and
+  its 141-byte Go `sig` body `table/default.qrul.signed` linked in flash
+  `.rodata` (`include_bytes!`). Boot verifies the signature with the pinned
+  Ed25519 key (`RuleTableVerifier`, Ed25519ctx purpose
+  `"qslims v1 rule table"`), then decodes + validates; any error logs and calls
+  `software_reset()` (fails closed). The pinned key is currently the
+  deterministic key emitted by `tools/linkvectors` for this firmware build;
+  replace `pinned_key.rs` generation with the deployed join-bundle/operator
+  identity key when field provisioning lands.
 - Loop (100 ms tick): feed watchdog → poll link (if attached) → sample all
   seven sensors via `Board` (HB from authenticated link, missing offline) →
   `table.step` → latch `safe_state` → drive LEDC duties (safe ⇒ all 0%) →
@@ -289,9 +335,9 @@ cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo build --release --target riscv32imac-unknown-none-elf
 
-# 2. Host tests for the node core (sealed UDP / link / tables / hardware)
+# 2. Host tests for the node core (sealed UDP / link / signatures / tables / hardware)
 cd firmware/node
-cargo test                                  # 12 host tests incl. Go golden vectors
+cargo test                                  # 19 host tests (12 link/table + 7 sig) incl. Go golden vectors
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 cargo build --release --target riscv32imac-unknown-none-elf
@@ -304,13 +350,13 @@ cd firmware/tools/linkvectors && gofmt -l . && go vet . && go run .
 # 4. ESP32-C6 firmware (default feature esp32c6, RV32IMAC)
 cd firmware/esp32
 cargo build --release --target riscv32imac-unknown-none-elf
-# ELF: target/riscv32imac-unknown-none-elf/release/qslims-esp32 (~144 KiB)
+# ELF: target/riscv32imac-unknown-none-elf/release/qslims-esp32 (~206 KiB)
 cargo clippy --release --target riscv32imac-unknown-none-elf -- -D warnings
 cargo fmt --check
 
 # 5. ESP32-C3 firmware (optional feature esp32c3, RV32IMC)
 cargo build --release --target riscv32imc-unknown-none-elf --no-default-features --features esp32c3
-# ELF: target/riscv32imc-unknown-none-elf/release/qslims-esp32 (~155 KiB)
+# ELF: target/riscv32imc-unknown-none-elf/release/qslims-esp32 (~221 KiB)
 cargo clippy --release --target riscv32imc-unknown-none-elf --no-default-features --features esp32c3 -- -D warnings
 cargo fmt --check
 ```
@@ -362,16 +408,32 @@ runner is installed (`.cargo/config.toml` sets `runner = "espflash flash --monit
   - `blake3 = "=1.8.9"` (`default-features=false`, no_std) — BLAKE3 for
     BLAKE3-KDF session-key hooks and wire checksum. Transitive:
     `arrayvec 0.7.9`, `cfg-if 1.0.5`, `constant_time_eq 0.6.2`.
-  - No TLS, ML-KEM, ML-DSA, Ed25519 or Wi-Fi crates were added; those are
-    hooks (`TableVerifier`, `LinkTransport`, `derive_udp_keys`) as noted above.
-  - Justification summary for `DEPENDENCIES.txt` (lead to add): the two crypto
-    crates are the minimum no_std/no-alloc primitives required to speak the
-    existing Go sealed-UDP protocol byte-for-byte on the node.
+  - **New for R3-3:**
+    - `curve25519-dalek = "=4.1.3"` (`default-features=false`, no std/no alloc,
+      no precomputed tables) — curve arithmetic + point/scalar decoding for
+      RFC 8032 **Ed25519ctx** verification matching Go's `VerifyCtx`. Direct
+      transitive crates compiled: `cfg-if 1.0.5`, `subtle 2.6.1`,
+      `fiat-crypto 0.2.9` (RISC-V field backend), `cpufeatures 0.2.17`,
+      `curve25519-dalek-derive 0.1.1` / `rustc_version 0.4.1` /
+      `semver 1.0.28` (lock/target graph).
+    - `sha2 = "=0.10.9"` (`default-features=false`, no_std) — SHA-512 for the
+      Ed25519ctx challenge hash. Direct transitive crates compiled:
+      `digest 0.10.7`, `block-buffer 0.10.4`, `crypto-common 0.1.7`,
+      `generic-array 0.14.7`, `typenum 1.20.0`, `cpufeatures 0.2.17`.
+    - No `ed25519-dalek`, ML-DSA/PQ, TLS, ML-KEM or Wi-Fi crate was added.
+      ML-DSA-65 hybrid signature verification remains a documented fail-closed
+      hook in `node/src/sig.rs`.
+    - Justification summary for `DEPENDENCIES.txt` (lead to add): the two
+      crypto crates are the minimum no_std/no-alloc primitives required to
+      speak the existing Go sealed-UDP protocol byte-for-byte on the node, and
+      `curve25519-dalek` + `sha2` are the minimum needed to verify real Go
+      Ed25519ctx rule-table signatures (`Options{Context: purpose}`) on-device
+      without `alloc` or `unsafe` in our source.
 - `tools/linkvectors` is a development-only Go module (`module qslims/linktool`,
   replaces `qslims => ../../../go`) importing the existing Go `internal/rules`,
-  `internal/transport`, `internal/crypto/qhash`; it adds no new Go dependency
-  outside the project's existing `go.mod` graph (indirect requirements in its
-  own `go.mod`/`go.sum` only for running the generator).
+  `internal/transport`, `internal/crypto/qhash`, `internal/crypto/sig`; it adds
+  no new Go dependency outside the project's existing `go.mod` graph (indirect
+  requirements in its own `go.mod`/`go.sum` only for running the generator).
 - Transitive esp-hal/esp-println dependencies are all from the
   esp-hal/esp-println graph (`esp32c6`/`esp32c3` PACs, `esp-rom-sys`,
   `esp-metadata-generated`, `esp-sync`, `embedded-hal`, `nb`, etc.); see
@@ -390,15 +452,21 @@ runner is installed (`.cargo/config.toml` sets `runner = "espflash flash --monit
   open buffer; these are stack-local only while `tick` runs (≤ ~1.6 KiB), and
   `link` is `None` in `main` until a handshake is attached. `TableStore` decode
   temp is another ~2 KiB transient at apply time.
-- Working stack estimate: ~6–8 KiB (Order VM+table ~4–5 KiB plus link/table
-  decode transient). ESP32 SRAM is 512 KiB; esp-hal's RISC-V linker scripts
+- Working stack estimate: ~6–8 KiB in the control loop (Order VM+table
+  ~4–5 KiB plus link/table decode transient) plus a transient Ed25519ctx
+  verify frame (`curve25519-dalek`/`sha2`, a few KiB) during boot
+  `apply_signed`/future pushes. ESP32 SRAM is 512 KiB; esp-hal's RISC-V linker scripts
   place `.stack` at the top of RAM and assert at least 8192 bytes by default
   (`ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM`). If a future board needs a
   smaller stack, lower `MAX_RULES` in `qrul/src/lib.rs` (table and fires scale
   linearly).
-- Flash `.rodata` table: 72 bytes. Release ELFs (after R2-3): ~144 KiB (C6),
-  ~155 KiB (C3) including esp-hal + esp-println + sealed-UDP/BLAKE3 code; no
-  allocator, no heap.
+- Flash `.rodata` table: 72-byte raw table + 141-byte signed boot body =
+  213 bytes. Release ELFs (after R3-3): 211036 B / ~206 KiB (C6), 225968 B /
+  ~221 KiB (C3), including esp-hal + esp-println + sealed-UDP/BLAKE3 code +
+  Ed25519ctx verification (`curve25519-dalek`/`sha2`, ~63 KiB growth vs
+  R2-3); no allocator, no heap. Boot signature verification runs once before
+  the control loop and uses a few KiB of transient stack (see stack budget
+  below).
 - `qrul` and `qslims-node` compile for `riscv32imac-unknown-none-elf` and
   `riscv32imc-unknown-none-elf` with `#![cfg_attr(not(test), no_std)]`; host
   tests enable `std` only for the test build.
@@ -407,7 +475,9 @@ runner is installed (`.cargo/config.toml` sets `runner = "espflash flash --monit
 
 **Zero `unsafe` blocks in all Q-SLIMS firmware source.** All crates carry
 `#![forbid(unsafe_code)]` (`qrul/src/lib.rs`, `node/src/lib.rs`,
-`esp32/src/main.rs`; tests inherit from the crate / have no unsafe).
+`esp32/src/main.rs`; tests inherit from the crate / have no unsafe). The new
+`node/src/sig.rs` and generated `esp32/src/pinned_key.rs` contain no unsafe;
+`forbid(unsafe_code)` would reject it at compile time.
 
 Verified by:
 
@@ -432,10 +502,18 @@ behind `Board`, and list every block in the change report per project rules.
   are complete and cross-language golden-tested; attach a `LinkTransport` and
   set `link = Some(NodeLink::new(...))` from the handshake to enable heartbeats
   and `HB`.
-- **No signature crypto in firmware yet:** `TableVerifier` is a hook; implement
-  it with the pinned identity key (Ed25519/ML-DSA) when the signature crate is
-  added, then call `tables.apply_signed(...)`/`apply_pulled(...)` from the
-  control channel.
+- **Signature crypto now linked for Ed25519ctx:** `RuleTableVerifier` verifies
+  Go `sig` classic signatures (`flags=0`, Ed25519ctx purpose
+  `"qslims v1 rule table"`) and boot verifies the embedded signed default
+  table. **ML-DSA-65 is still a hook:** any hybrid signature (`flags & 0x01`)
+  fails closed (`SigError::UnsupportedMlDsa`) until an ML-DSA-65 verifier is
+  added; then verify the trailing ML-DSA part too and expose the
+  classic-only/hybrid policy as node config. The pinned key in
+  `esp32/src/pinned_key.rs` is currently the deterministic key emitted by
+  `tools/linkvectors`; provision the deployed join-bundle/operator identity
+  key before field deployment. The control channel itself is still not linked
+  (see network limit above), so pushed signed tables will call the same
+  `apply_signed` path once a `LinkTransport` is attached.
 - **ESP32-C3 RPM is missing** (no PCNT driver/peripheral in esp-hal 1.2.3 C3
   support). C6 uses PCNT on GPIO18.
 - Analog calibration constants are linear front-end defaults; recalibrate

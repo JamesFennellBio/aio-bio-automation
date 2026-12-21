@@ -232,3 +232,98 @@ func TestHTTP2AndHTTP1(t *testing.T) {
 		t.Fatalf("stats http=%d node=%d", p.Stats.HTTP, p.Stats.Node)
 	}
 }
+
+// TestBroadcastOnlyAndReservedPaths: the HTTP side starts for Broadcast even
+// without an upstream, and /qslims/... is always reserved (never proxied).
+func TestBroadcastOnlyAndReservedPaths(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "pki")
+	if err := pki.Init(dir, "T", []string{"localhost"}, pki.Ed25519); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := pki.ServerCert(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM, err := pki.CAPEM(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca, _, err := pki.Pool(caPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := func() *http.Client {
+		tr := &http.Transport{TLSClientConfig: &tls.Config{
+			RootCAs: ca, ServerName: "localhost",
+			MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
+			CurvePreferences: transport.Groups, NextProtos: []string{"http/1.1"},
+		}}
+		t.Cleanup(tr.CloseIdleConnections)
+		return &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	}
+	get := func(addr, path string) (*http.Response, string) {
+		t.Helper()
+		resp, err := client().Get("https://" + addr + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+
+	// Broadcast only (no upstream): /qslims/... is served, anything else is 404.
+	bc := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		io.WriteString(w, "builtin:"+r.URL.Path)
+	})
+	p1 := New(Config{TLS: transport.ServerTLS(cert), Broadcast: bc})
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go p1.Serve(ln1)
+	resp, body := get(ln1.Addr().String(), "/qslims/checkpoint")
+	if resp.StatusCode != http.StatusOK || body != "builtin:/qslims/checkpoint" {
+		t.Fatalf("broadcast-only: %d %q", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Strict-Transport-Security"); got != "max-age=63072000" {
+		t.Fatalf("HSTS = %q", got)
+	}
+	if resp, _ := get(ln1.Addr().String(), "/not-builtin"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("no-upstream other path = %d", resp.StatusCode)
+	}
+	p1.Close()
+
+	// Upstream only (Broadcast nil): /qslims/... stays reserved and is 404.
+	var mu sync.Mutex
+	var hits []string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hits = append(hits, r.URL.Path)
+		mu.Unlock()
+		io.WriteString(w, "upstream:"+r.URL.Path)
+	}))
+	defer up.Close()
+	u, _ := url.Parse(up.URL)
+	p2 := New(Config{TLS: transport.ServerTLS(cert), Upstream: u})
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go p2.Serve(ln2)
+	defer p2.Close()
+	if resp, _ := get(ln2.Addr().String(), "/qslims/checkpoint"); resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("reserved path status = %d", resp.StatusCode)
+	}
+	resp, body = get(ln2.Addr().String(), "/ok")
+	if resp.StatusCode != http.StatusOK || body != "upstream:/ok" {
+		t.Fatalf("upstream path: %d %q", resp.StatusCode, body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(hits) != 1 || hits[0] != "/ok" {
+		t.Fatalf("upstream hits = %v", hits)
+	}
+}

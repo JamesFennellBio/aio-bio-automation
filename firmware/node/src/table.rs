@@ -6,11 +6,14 @@
 //! `Bytes` is a `u16 BE` length prefix. The signature is over the table bytes
 //! with purpose `"qslims v1 rule table"` (`crate::kdf::PURPOSE_RULES`).
 //!
-//! Verification crypto (Ed25519 / ML-DSA-65) is intentionally behind
-//! [`TableVerifier`] so the firmware does not pull in signature crates yet;
-//! a node implementing the verifier returns `true` only for a valid signature
-//! under its pinned opnode/server identity key. Any decode/validate/verifier
-//! failure leaves the previous table untouched (fail closed).
+//! Verification crypto is behind [`TableVerifier`]. The real node verifier is
+//! [`crate::sig::RuleTableVerifier`]: it checks the Go `sig` wire format
+//! (`flags u8 | Ed25519ctx sig [64] | optional ML-DSA-65`) with what Go
+//! `crypto/ed25519.VerifyWithOptions{Context: "qslims v1 rule table"}` does,
+//! under the pinned opnode/server Ed25519 key. Hybrid ML-DSA-65 (`flags&1`)
+//! pushes fail closed until an ML-DSA verifier is linked. Any
+//! decode/validate/verifier failure leaves the previous table untouched (fail
+//! closed).
 
 use qrul::{DecodeError, Table, ValidationError, HEADER_LEN, INSTR_LEN, MAX_RULES};
 
@@ -55,6 +58,9 @@ impl core::error::Error for TableError {}
 /// Go `sig` wire encoding (alg flags first). Implementations must verify with
 /// the pinned identity key and purpose [`crate::kdf::PURPOSE_RULES`], failing
 /// closed (`false`) on any parse/algorithm/verification error.
+///
+/// [`crate::sig::RuleTableVerifier`] is the real no_std implementation used
+/// by the firmware and node tests.
 pub trait TableVerifier {
     /// Verify `signature` over `table` with purpose `"qslims v1 rule table"`.
     fn verify_rule_table(&self, table: &[u8], signature: &[u8]) -> bool;

@@ -74,7 +74,8 @@ type Model struct {
 	sel       int // selected reactor
 	metric    int // selected metric index for the big plot
 	tick      int
-	cursor    int // generic list cursor per tab (files/rules/settings)
+	cursor    int      // generic list cursor per tab (files/rules/settings)
+	local     []string // buffered local notes, coalesced into one ui.local entry
 	flash     string
 	flashT    time.Time
 	confirm   string // boomer "are you sure" pending action
@@ -162,6 +163,9 @@ func New(lite bool, statePath string, sim *mock.Sim) *Model {
 	if len(errs) > 0 {
 		m.say("⚠ theme import: " + strings.Join(errs, "; "))
 	}
+	if m.Sim != nil {
+		m.Sim.BeforeAppend = m.flushLocal
+	}
 	return m
 }
 
@@ -185,20 +189,19 @@ func (m *Model) save() {
 
 func (m *Model) say(s string) { m.flash, m.flashT = s, time.Now() }
 
-// leaf: every. single. thing. goes in the mountain range.
-func (m *Model) leaf(text string) { m.Sim.AddLeaf("⌨", "local: "+text) }
-
 func (m *Model) Init() tea.Cmd { return doTick() }
 
 // ── update ──────────────────────────────────────────────────────────────────
 
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	defer m.flushLocal()
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.termW, m.h = msg.Width, msg.Height
 		m.relayout()
 	case tickMsg:
 		m.tick++
+		m.flushLocal()
 		m.Sim.Tick()
 		if m.Sim.Err != nil {
 			m.say("✖ ledger: " + m.Sim.Err.Error())
@@ -358,6 +361,7 @@ func (m *Model) do(a string) tea.Cmd {
 		return nil
 	case a == "quit":
 		m.leaf("session closed")
+		m.flushLocal()
 		return tea.Quit
 	case a == "?quit":
 		m.confirm = "quit"

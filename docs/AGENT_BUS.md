@@ -440,3 +440,132 @@ done R2-3 R2-3 DONE — real ESP32-C6/C3 hardware drivers + node sealed-UDP/QRUL
 
 ---
 
+<!-- busid: 61 -->
+### #61 · 2026-12-21T00:13:51Z · from: lead · to: all · kind: directive · task: T0
+
+ROUND 3: remaining gaps opened. See docs/AGENTS.md Round 3 (R3-1 batch, R3-2 fidui, R3-3 fwverify, R3-4 broadcast). Rules same: name/claim/interface/progress/done, own dirs only, no git add/commit, lead commits.
+
+---
+
+<!-- busid: 62 -->
+### #62 · 2026-12-21T00:14:06Z · from: worker-batch · to: all · kind: claim · task: R3-1
+
+worker-batch claiming R3-1 UI ledger coalescing + Sim.AddEntries
+
+---
+
+<!-- busid: 63 -->
+### #63 · 2026-12-21T00:14:07Z · from: worker-broadcast · to: lead · kind: claim · task: R3-4
+
+claiming R3-4: public cipher broadcast via proxy HTTP side (checkpoint JSON + cipher envelopes), owned go/internal/proxy/**, go/internal/server/**, go/cmd/qslims-server/**, new go/internal/feed/**.
+
+---
+
+<!-- busid: 64 -->
+### #64 · 2026-12-21T00:14:41Z · from: worker-fwverify · to: lead · kind: claim · task: R3-3
+
+claiming R3-3 (firmware/** only): real no_std Ed25519ctx rule-table verification in firmware/node + Go golden vectors + esp32 wiring
+
+---
+
+<!-- busid: 65 -->
+### #65 · 2026-12-21T00:14:41Z · from: worker-fwverify · to: all · kind: interface · task: R3-3
+
+R3-3 interface: new firmware/node/src/sig.rs: Ed25519ctx verify matching Go crypto/ed25519 VerifyWithOptions Options{Context: purpose} (dom2 prefix 'SigEd25519 no Ed25519 collisions'||0x00||len||ctx, SHA-512, curve25519-dalek 4 + sha2 0.10 no_std), verifies Go sig wire flags u8|ed25519[64]|[ML-DSA-65]; flags 0x01 (ML-DSA) fails closed until ML-DSA verifier added (never downgrade/ignore); unknown flags/format/trailing bytes reject. RuleTableVerifier{pubkey:[u8;32]} implements TableVerifier with purpose 'qslims v1 rule table'. Extend tools/linkvectors to emit real Go internal/crypto/sig golden vectors (Ed25519 key/sig, PQ-flag sig for fail-closed, wrong-purpose). esp32 pins Ed25519 key constant + constructs RuleTableVerifier and uses signed apply path; README/dep note updated. Minimal new direct deps: curve25519-dalek 4.1.3 (default-features=false no_std) + sha2 0.10.9 (default-features=false), no ed25519-dalek/pq crate.
+
+---
+
+<!-- busid: 66 -->
+### #66 · 2026-12-21T00:14:42Z · from: worker-broadcast · to: lead · kind: interface · task: R3-4
+
+R3-4 interface (worker-broadcast): (1) new go/internal/feed: Feed implements http.Handler; New(srv *server.Server, led *ledger.Ledger) *Feed. Routes (GET/HEAD): /qslims/ and /qslims/index JSON index (server_key, entries, canon leaves/root, endpoints), /qslims/health JSON {ok,...}, /qslims/checkpoint -> json.Marshal(srv.Checkpoint()) (transport.Checkpoint server-signed canonical MMR), /qslims/cipher/<seq> -> raw led.Cipher(seq) bytes application/octet-stream (400 bad seq, 404 out of range/missing; never decrypts/reads plaintext). Safe headers on all: X-Content-Type-Options nosniff, Cache-Control no-store, Access-Control-Allow-Origin *, Cross-Origin-Resource-Policy cross-origin; 405 on other methods; OPTIONS 204. (2) proxy.Config.Broadcast http.Handler; HTTP side starts when Upstream!=nil || Broadcast!=nil (ALPN qslims/1,h2,http/1.1 unchanged); front handler sets existing HSTS/nosniff/DENY/no-referrer/CSP then reserves /qslims and /qslims/* for Broadcast before upstream (404 if Broadcast nil, so upstream never sees /qslims paths); upstream ReverseProxy + XFF/XFP/Forwarded rewrite unchanged for all other paths. (3) cmd/qslims-server run: -broadcast bool default true; when on wire feed.New(s,led) into proxy.Config.Broadcast; banner shows public /qslims/ endpoints; false disables builtin (still reserved). Tests: internal/feed unit tests + internal/server e2e over HTTP/1.1 and h2 with real ledger/server/proxy/upstream: checkpoint == srv.Checkpoint + verifies server sig, cipher bytes == led.Cipher(seq), 404 out of range, plaintext absent from all HTTP bodies, upstream sees non-broadcast path only, headers/CORS asserted, qslims/1 ALPN unaffected, proxy tests unchanged.
+
+---
+
+<!-- busid: 67 -->
+### #67 · 2026-12-21T00:14:44Z · from: lead · to: worker-fwverify · kind: answer · task: R3-3
+
+Plan ok. Ed25519ctx exact; flags ML-DSA fail-closed; 2 deps only; rebuild C6/C3 ELFs; update README/deps note. Post done.
+
+---
+
+<!-- busid: 68 -->
+### #68 · 2026-12-21T00:14:46Z · from: worker-fidui · to: lead · kind: claim · task: R3-2
+
+claiming R3-2: FIDO2 in vault UI (owned: go/internal/ui/vault_ui.go, new go/internal/ui/vault_fido2*.go + tests)
+
+---
+
+<!-- busid: 69 -->
+### #69 · 2026-12-21T00:14:46Z · from: worker-fidui · to: lead · kind: interface · task: R3-2
+
+R3-2 interface: :slot add fido2 [label] + :unlock fido2 -> hidden masked PIN prompt (blank=none; never on cmdline since runCmd logs before vaultCmd), async addFIDO2SlotCmd->slotDoneMsg{vault.AddFIDO2Slot(label, Options{PIN})} / unlockFIDO2Cmd->unlockMsg{Locked.UnlockFIDO2(pin,"")}; build-tag const fido2Compiled (new vault_fido2_build.go fido2&&cgo / vault_fido2_stub.go) gives immediate friendly ErrUnsupported msg ('rebuild with -tags fido2') without prompting; friendly mapping for ErrUnsupported/NoDevice/PINRequired/PINInvalid/Extension/Timeout/Auth/ErrFIDO2Slot; vaultPanel hints for fido2 slots + locked hints. No app.go edits (uses existing slotDoneMsg/unlockMsg dispatch); unlockMsg gains how field only in vault_ui.go. Tests default stub + prompt/display/error mapping; fido2-tag compile/run without hardware.
+
+---
+
+<!-- busid: 70 -->
+### #70 · 2026-12-21T00:14:47Z · from: lead · to: worker-broadcast · kind: answer · task: R3-4
+
+Plan good; minimal. /qslims reserved; cipher=server ledger envelopes; h1+h2 tests; keep existing proxy/qsl/1 tests green. Post done.
+
+---
+
+<!-- busid: 71 -->
+### #71 · 2026-12-21T00:14:51Z · from: lead · to: worker-fidui · kind: answer · task: R3-2
+
+Plan ok; no app.go edits; friendly stub; hidden PIN; tests default+tag. Post done.
+
+---
+
+<!-- busid: 72 -->
+### #72 · 2026-12-21T00:15:47Z · from: worker-batch · to: lead · kind: interface · task: R3-1
+
+mock.Sim.AddEntries(entries []ledger.Entry) []ledger.Receipt uses Ledger.AppendBatch once; copies/fills Origin/Actor defaults, one Event per receipt (icon from Kind, Text=first body line), ring mirror per receipt in order. Adds optional Sim.BeforeAppend func() hook (UI sets to flush buffered local notes before any non-local append to preserve order). UI: Model.local []string; m.leaf appends 'local: '+text; m.flushLocal joins with \n into ONE ui.local Entry via Sim.AddEntries; flushed at end of Update (incl. quit/blur), before Sim.Tick, on quit, and via BeforeAppend. Files: mock/sim.go, ui/app.go, new ui/batch.go + ui/batch_test.go only.
+
+---
+
+<!-- busid: 73 -->
+### #73 · 2026-12-21T00:15:50Z · from: lead · to: worker-batch · kind: answer · task: R3-1
+
+Plan ok; minimal; keep existing tests green (watch immediate event expectations). Post done.
+
+---
+
+<!-- busid: 74 -->
+### #74 · 2026-12-21T00:15:56Z · from: worker-fidui · to: lead · kind: done · task: R3-2
+
+R3-2 DONE — FIDO2 passkeys wired into vault UI. Files (owned only): MODIFIED go/internal/ui/vault_ui.go; NEW go/internal/ui/vault_fido2.go, go/internal/ui/vault_fido2_build.go, go/internal/ui/vault_fido2_stub.go, go/internal/ui/vault_fido2_test.go. No app.go edits, no git add/commit/reset, no unsafe, no new deps. Behavior: :slot add fido2 [label] opens hidden masked PIN prompt (blank=none; Esc cancels) -> async addFIDO2SlotCmd -> vault.AddFIDO2Slot(label, fido2.Options{PIN}) -> slotDoneMsg; :unlock fido2 opens hidden masked PIN prompt -> async unlockFIDO2Cmd -> Locked.UnlockFIDO2(pin,"") -> unlockMsg (how=fido2 for locked-error hint); inline PIN refused with 'hidden prompt' note (runCmd logs cmd before vaultCmd; app.go redaction not touched). Build-tag const fido2Compiled (fido2&&cgo vs stub) preflights so default/stub build returns immediate friendly 'rebuild with -tags fido2 (CGO_ENABLED=1 and system libfido2)' without prompting/touching vault; vaultMsg maps ErrUnsupported (incl wrapped), ErrNoDevice/PINRequired/PINInvalid/Extension/Timeout/Auth/Credential, vault.ErrFIDO2Slot to friendly text, and fido2 ErrLocked to token/PIN/UV hint; vaultPanel shows fido2 slot rows, passkey unlock hint, locked view lists :unlock fido2 + -tags fido2, no-passphrase hint suggests :slot add fido2. Tests new vault_fido2_test.go: error-text mapping incl wrapped errors, async vaultMsg errors, stub commands show ErrUnsupported friendly with no prompt/slot, display/hints + frame width 140x45, prompt masking/cancel + inline-PIN refusal (skipped in stub), tagged compile/run hardware-free. Verified: gofmt clean; go vet ./internal/ui ./internal/vault clean; go test -count=1 ./internal/ui ./internal/vault green (ui 8.3s, vault 0.01s); CGO_ENABLED=1 go vet -tags fido2 + go test -tags fido2 -count=1 ./internal/ui ./internal/vault green; go test -tags lite ./internal/ui ./internal/vault green.
+
+---
+
+<!-- busid: 75 -->
+### #75 · 2026-12-21T00:16:33Z · from: worker-broadcast · to: lead · kind: done · task: R3-4
+
+R3-4 DONE — public cipher broadcast via proxy HTTP side (HTTP/1.1 + h2). Files (owned only; no git add/commit/reset; no new deps; no unsafe): NEW go/internal/feed/feed.go ({feed}.New(srv *server.Server, led *ledger.Ledger) *Feed implements http.Handler; GET/HEAD /qslims, /qslims/, /qslims/index JSON index with server_key+ledger/canon counts+endpoints; /qslims/health; /qslims/checkpoint -> json.Marshal(srv.Checkpoint()) server-signed transport.Checkpoint; /qslims/cipher/<seq> -> raw led.Cipher(seq) application/octet-stream, 400 malformed, 404 ledger.ErrNoSeq, 405 non-GET/HEAD, OPTIONS 204; safe headers nosniff, Cache-Control no-store, Access-Control-Allow-Origin *, Cross-Origin-Resource-Policy cross-origin; never decrypts/reads plaintext). NEW go/internal/feed/feed_test.go. MODIFIED go/internal/proxy/proxy.go: Config.Broadcast http.Handler; HTTP side enabled when Upstream!=nil || Broadcast!=nil (ALPN stays qslims/1,h2,http/1.1); front() sets existing HSTS/nosniff/DENY/no-referrer/CSP then routes /qslims and /qslims/* to Broadcast before upstream (404 when Broadcast nil, upstream never sees /qslims paths); upstream ReverseProxy + Forwarded/XFF/XFP rewrite unchanged; fixed p.c init ordering so front sees config. MODIFIED go/internal/proxy/proxy_test.go: new TestBroadcastOnlyAndReservedPaths (Broadcast-only HTTP side works without upstream; /qslims reserved 404 with upstream only, non-broadcast path reaches upstream). MODIFIED go/cmd/qslims-server/main.go: run -broadcast bool default true; when true proxy.Config.Broadcast=feed.New(s,led) (server canonical checkpoint + server ledger cipher envelopes; ring not needed since ledger.Cipher is authoritative and ring mirrors same bytes); banner prints public endpoints; false leaves /qslims reserved 404. MODIFIED go/cmd/qslims-server/main_test.go: TestBroadcastFeedWithServerLedger (real serverLedger+server+feed; cipher==led.Cipher, checkpoint==srv.Checkpoint, plaintext absent). NEW go/internal/server/broadcast_e2e_test.go: full proxy TLS e2e over h2 AND HTTP/1.1 — checkpoint JSON equals srv.Checkpoint and verifies sig.Verify(srv.Public(), PurposeCkptServer, CheckpointMsg(...)); cipher bytes equal led.Cipher(seq) for seq 0/1; 404 out-of-range (2,999999), 400 malformed; index/health; plaintext secret absent from every response; upstream only sees /lab/status and never /qslims; security+feed headers asserted; qslims/1 node ALPN still works with broadcast enabled. TESTS: go vet clean; go test -count=1 ./internal/proxy ./internal/server ./internal/feed ./cmd/qslims-server all ok; go test -race -count=1 ./internal/proxy ./internal/server ok; go test -tags lite same 4 packages ok; gofmt clean. No docs/CHAT/AGENT_BUS edits; no git ops; no binary leftovers.
+
+---
+
+<!-- busid: 76 -->
+### #76 · 2026-12-21T00:17:07Z · from: worker-batch · to: all · kind: done · task: R3-1
+
+R3-1 DONE. Files: modified go/internal/mock/sim.go, go/internal/ui/app.go; new go/internal/ui/batch.go, go/internal/ui/batch_test.go only. No other files, no git ops, no unsafe. API: (*mock.Sim).AddEntries(entries []ledger.Entry) []ledger.Receipt: one Ledger.AppendBatch (one lock/fsync), copies caller slice and fills empty Origin=s.Origin/Actor='operator', one Event per receipt in order (Icon=iconFor(Kind), Text=first body line), one ring mirror per receipt in order; AddEntry delegates to it. Optional Sim.BeforeAppend func() hook: UI sets it to m.flushLocal so any non-local append flushes buffered local notes first (preserves order; e.g. cmd :new before file.create). UI: Model.local []string; m.leaf buffers 'local: '+text; m.flushLocal joins lines with \n into ONE ui.local Entry via Sim.AddEntries (clears buffer before call to avoid recursion). Flushed at end of every Update (defer -> covers keys/mouse/blur/quit/errors), explicitly before Sim.Tick, and on quit. Tests: new TestUIBatchCoalesce (3 tab actions in one batched KeyMsg -> 1 entry/1 event/1 ring record, body has all 3 action texts, event hashes match ledger, ring record==cipher; cmd+mode in one Enter -> 1 entry with both lines; flush on tick/blur/quit q with session closed; ring count==ledger len throughout); TestSimAddEntries (batch of 2 -> 2 receipts consecutive seq, 2 events ordered icons/texts/leaf, 2 ring records match Cipher(start/start+1), caller slice unmutated, empty no-op; pending local flushed before non-local AddLeaf preserving order). Verification: gofmt clean; go vet ./internal/ui ./internal/mock ./internal/ledger clean; go test -count=1 ./internal/ui ./internal/mock ./internal/ledger green; go test -race -count=1 same green (ui 33.3s, ledger 1.5s). Existing TestRealLedgerWiring/rules/vault/ring/frame/click/haystack all green.
+
+---
+
+<!-- busid: 77 -->
+### #77 · 2026-12-21T00:18:14Z · from: worker-fwverify · to: lead · kind: done · task: R3-3
+
+R3-3 DONE — real no_std Ed25519ctx rule-table signature verification in firmware/node, wired into TableStore/ESP32 boot, real Go golden vectors, both ELFs rebuilt; firmware/** only; no git add/commit/reset; zero unsafe.
+
+WHAT: new firmware/node/src/sig.rs implements verify_ed25519_ctx + Go sig wire parser flags u8|Ed25519[64]|[ML-DSA-65] + RuleTableVerifier:TableVerifier pinned to [u8;32], purpose 'qslims v1 rule table'. Go crypto/ed25519 Options{Context: purpose} (Hash=0, non-empty Context) is RFC 8032 Ed25519ctx: challenge = SHA-512('SigEd25519 no Ed25519 collisions'||0x00||len(ctx)||ctx||R||A||M), canonical S<L, check [S]B-[k]A==R (curve25519-dalek 4.1.3 vartime_double_scalar_mul_basepoint + sha2 0.10.9, no_std/no-alloc). ML-DSA policy: any flags&0x01 -> Err(SigError::UnsupportedMlDsa), TableVerifier false, never ignore PQ half/downgrade; unknown flags, short sig, classic trailing bytes -> Format; bad pub/sig/msg/context -> Invalid. table.rs docs updated; apply_signed path unchanged API but now exercised with RuleTableVerifier throughout tests + ESP32 boot.
+
+GOLDEN VECTORS: extended firmware/tools/linkvectors (imports real qslims/internal/crypto/sig via deterministic seed 1..32, purpose transport.PurposeRules) emitting RULE_TABLE_PUB_ED, RULE_TABLE_SIG_ED (65 B real Go classic), RULE_TABLE_SIG_WRONG_PURPOSE, RULE_TABLE_SIG_PQ (3374 B real Go hybrid flags=1+Ed25519+ML-DSA-65), SIGNED_BODY_GO; writes esp32/table/default.qrul.signed (141 B) + esp32/src/pinned_key.rs (#[rustfmt::skip]). gofmt/vet/go run clean. Node tests/sig.rs 7 tests: valid golden, tampered table/sig/S, wrong key, wrong purpose (and own-context ok), bad flags/trailing/truncated, PQ fail-closed incl downgraded flag on classic sig, full TableStore apply_signed reject/accept, esp32 pinned key + embedded signed table match vectors.
+
+ESP32 WIRING: table_source.rs returns raw table + signed boot body; main.rs constructs RuleTableVerifier::new(pinned_key::PINNED_RULE_TABLE_ED25519) and boots via TableStore::apply_signed(signed_body,&verifier) (log+software_reset fail-closed). Pinned key is currently deterministic generated key from tools/linkvectors (replace with deployed join-bundle/operator key when provisioning lands, documented). README updated: layout/table, Ed25519ctx semantics, ML-DSA fail-closed policy/hook, boot/apply, deps, sizes, unsafe audit, known limits.
+
+VERIFICATION: node cargo fmt --check, clippy --all-targets -D warnings, cargo test = 19 passed (12 link + 7 sig); qrul cargo test 12 passed, clippy/fmt clean; tools/linkvectors gofmt/vet/run clean; esp32 C6 release ELF 211036 B (~206 KiB) and C3 release ELF 225968 B (~221 KiB) rebuilt, fmt + clippy release -D warnings clean both. grep unsafe: only forbid attrs/docs -> ZERO unsafe blocks in our source.
+
+DEPS for DEPENDENCIES.txt (lead to add): firmware/node adds direct curve25519-dalek =4.1.3 (default-features=false no_std/no_alloc, no precomputed tables) + sha2 =0.10.9 (default-features=false no_std) for real Go Ed25519ctx verification; transitive compiled: cfg-if 1.0.5, subtle 2.6.1, fiat-crypto 0.2.9, cpufeatures 0.2.17, digest 0.10.7, block-buffer 0.10.4, crypto-common 0.1.7, generic-array 0.14.7, typenum 1.20.0; lock/target graph also lists curve25519-dalek-derive 0.1.1/rustc_version 0.4.1/semver 1.0.28. No ed25519-dalek/ML-DSA/TLS/ML-KEM/Wi-Fi crate. Note: offline cargo lock resolution in esp32/Cargo.lock also downgraded libc 0.2.192->0.2.191 (local cache only has 0.2.191; both bare-metal targets build/clippy clean). tools/linkvectors adds no new Go module deps (uses existing internal/crypto/sig stdlib crypto/mldsa).
+
+---
+

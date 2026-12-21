@@ -5,8 +5,9 @@
 //     re-verifies after the handshake, belt and braces)
 //   - per-IP and total connection caps, handshake deadline
 //   - routes by ALPN: "qslims/1" → the node protocol (in process);
-//     "h2" or "http/1.1" → an optional upstream via httputil.ReverseProxy, with
-//     hardening headers and X-Forwarded-* rewritten (never trusted from clients)
+//     "h2" or "http/1.1" → built-in public /qslims/... broadcast endpoints first,
+//     then an optional upstream via httputil.ReverseProxy, with hardening headers
+//     and X-Forwarded-* rewritten (never trusted from clients)
 //
 // anything else is closed without a word.
 package proxy
@@ -19,6 +20,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,9 +30,10 @@ import (
 type Config struct {
 	TLS              *tls.Config // from transport.ServerTLS
 	Node             func(c *tls.Conn, info transport.TLSInfo)
-	Upstream         *url.URL // nil = no HTTP side
-	MaxPerIP         int      // default 16
-	MaxTotal         int      // default 1024
+	Upstream         *url.URL     // optional HTTP upstream
+	Broadcast        http.Handler // built-in public /qslims/... endpoints (nil = reserved, 404)
+	MaxPerIP         int          // default 16
+	MaxTotal         int          // default 1024
 	HandshakeTimeout time.Duration
 	Log              func(format string, args ...any)
 }
@@ -69,14 +72,16 @@ func New(c Config) *Proxy {
 	}
 	cfg := c.TLS.Clone()
 	cfg.NextProtos = []string{"qslims/1"}
+	c.TLS = cfg
 	p := &Proxy{perIP: map[string]int{}, done: make(chan struct{})}
-	if c.Upstream != nil {
+	p.c = c
+	if c.Upstream != nil || c.Broadcast != nil {
 		cfg.NextProtos = append(cfg.NextProtos, "h2", "http/1.1")
 		p.hconn = make(chan net.Conn)
 		protos := new(http.Protocols)
 		protos.SetHTTP1(true)
 		protos.SetHTTP2(true)
-		p.http = &http.Server{Handler: p.reverse(c.Upstream), ReadHeaderTimeout: 10 * time.Second,
+		p.http = &http.Server{Handler: p.front(), ReadHeaderTimeout: 10 * time.Second,
 			IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10, Protocols: protos,
 			ConnState: func(nc net.Conn, s http.ConnState) {
 				if s == http.StateClosed || s == http.StateHijacked {
@@ -87,22 +92,27 @@ func New(c Config) *Proxy {
 			}}
 		go p.http.Serve(chanListener{p})
 	}
-	c.TLS = cfg
-	p.c = c
 	return p
 }
 
-func (p *Proxy) reverse(up *url.URL) http.Handler {
-	rp := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(up)
-			r.Out.Header.Del("Forwarded")
-			r.SetXForwarded() // replaces anything the client sent
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			p.c.Log("proxy: upstream: %v", err)
-			http.Error(w, "upstream unavailable", http.StatusBadGateway)
-		},
+// front is the HTTP-side entry point: hardening headers on every response,
+// built-in /qslims/... broadcast endpoints reserved ahead of the optional
+// upstream, and the upstream ReverseProxy for everything else.
+func (p *Proxy) front() http.Handler {
+	var up http.Handler
+	if p.c.Upstream != nil {
+		rp := &httputil.ReverseProxy{
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.SetURL(p.c.Upstream)
+				r.Out.Header.Del("Forwarded")
+				r.SetXForwarded() // replaces anything the client sent
+			},
+			ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+				p.c.Log("proxy: upstream: %v", err)
+				http.Error(w, "upstream unavailable", http.StatusBadGateway)
+			},
+		}
+		up = rp
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -111,7 +121,20 @@ func (p *Proxy) reverse(up *url.URL) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
-		rp.ServeHTTP(w, r)
+		path := r.URL.Path
+		if path == "/qslims" || strings.HasPrefix(path, "/qslims/") {
+			if p.c.Broadcast != nil {
+				p.c.Broadcast.ServeHTTP(w, r)
+			} else {
+				http.NotFound(w, r)
+			}
+			return
+		}
+		if up == nil {
+			http.NotFound(w, r)
+			return
+		}
+		up.ServeHTTP(w, r)
 	})
 }
 

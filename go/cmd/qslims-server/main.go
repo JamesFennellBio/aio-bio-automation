@@ -12,6 +12,7 @@
 //	                     (join as that node, report; admin OP = nodes|revoke|reload)
 //	qslims-server run    -dir D [-listen :7443] [-udp :7444] [-upstream URL]
 //	                     [-hb 1s] [-timeout 10s] [-chaff 30] [-require-pq] [-admin NODE]
+//	                     [-broadcast=true]  (public /qslims/checkpoint + /qslims/cipher/<seq>)
 //
 // every server event (joins, refusals, faults, enrolments) goes into the
 // server's own ledger, sealed to the eon's PK_EON (DIR/eon/eon-N.public.json,
@@ -26,6 +27,7 @@ import (
 	"flag"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/signal"
@@ -38,6 +40,7 @@ import (
 	"qslims/internal/crypto/hybrid"
 	"qslims/internal/crypto/sig"
 	"qslims/internal/eon"
+	"qslims/internal/feed"
 	"qslims/internal/ledger"
 	"qslims/internal/link"
 	"qslims/internal/pki"
@@ -427,6 +430,7 @@ func cmdRun(args []string) error {
 	quorum := fs.Int("quorum", 0, "opnode co-signatures a canonical-MMR checkpoint needs (0 = all online nodes)")
 	reqPQ := fs.Bool("require-pq", false, "refuse nodes whose signatures lack ML-DSA-65")
 	admin := fs.String("admin", "", "enrolled node NAME allowed signed admin ops over the control channel")
+	broadcast := fs.Bool("broadcast", true, "serve public read-only cipher broadcast (/qslims/checkpoint, /qslims/cipher/<seq>) on the HTTP side")
 	insecure := fs.Bool("insecure-dev-eon", false, "no eon manifest: seal the server ledger to a dev key (bench only)")
 	ringCap := fs.Int64("ring-cap", ring.DefaultCapacity, "blind PK_EON log ring capacity in bytes (0 disables)")
 	ringSeg := fs.Int64("ring-seg", ring.DefaultSegmentSize, "ring segment size in bytes")
@@ -509,7 +513,11 @@ func cmdRun(args []string) error {
 			return err
 		}
 	}
-	px := proxy.New(proxy.Config{TLS: transport.ServerTLS(cert), Node: s.HandleNode, Upstream: up, Log: logf})
+	var bc http.Handler
+	if *broadcast {
+		bc = feed.New(s, led)
+	}
+	px := proxy.New(proxy.Config{TLS: transport.ServerTLS(cert), Node: s.HandleNode, Upstream: up, Broadcast: bc, Log: logf})
 
 	fmt.Println("╔═╡ Q-SLIMS SERVER ╞══════════════════════════════════════════════")
 	fmt.Printf("║ proxy   %s · TLS 1.3 only · X25519MLKEM768 only · cert %s\n", ln.Addr(), cert.Leaf.PublicKeyAlgorithm)
@@ -523,6 +531,9 @@ func cmdRun(args []string) error {
 		qstr = "all online nodes"
 	}
 	fmt.Printf("║ canon   server-sequenced MMR · %d leaves · root %s · quorum %s\n", cp.Leaves, cp.Root[:16]+"…", qstr)
+	if *broadcast {
+		fmt.Printf("║ public  /qslims/checkpoint · /qslims/cipher/<seq> · %d server entries · CORS *\n", led.Len())
+	}
 	if *upstream != "" {
 		fmt.Printf("║ http    → %s\n", *upstream)
 	}

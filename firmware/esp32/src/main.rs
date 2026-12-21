@@ -4,7 +4,8 @@
 //!
 //! 1. boot HAL, bring up LEDC PWM actuators, ADC1 sensors, PCNT tach,
 //!    LED and TIMG0 watchdog,
-//! 2. load the flash-linked QRUL table into the node `TableStore` (decode +
+//! 2. load the flash-linked signed QRUL table into the node `TableStore`
+//!    (real Go Ed25519ctx signature verify against the pinned key + decode +
 //!    validate; fail closed on any error),
 //! 3. every 100 ms tick: pet the watchdog, sample ADC/tach sensors through
 //!    `Board`, run `qrul::Table::step`, latch `SAFE_STATE`, drive LEDC PWM
@@ -18,6 +19,7 @@
 #![forbid(unsafe_code)]
 
 mod board;
+mod pinned_key;
 mod table_source;
 
 use board::{
@@ -28,6 +30,7 @@ use esp_hal::{clock::CpuClock, ledc::Ledc, main};
 use esp_println::println;
 use qrul::{Actuators, Readings, Sensor, Table};
 use qslims_node::link::{NodeLink, NullTransport};
+use qslims_node::sig::RuleTableVerifier;
 use qslims_node::table::TableStore;
 use table_source::{EmbeddedTable, TableSource};
 
@@ -97,13 +100,18 @@ fn main() -> ! {
     );
     board.feed_watchdog();
 
-    // Load table bytes (flash-linked default; swap TableSource for a signed
-    // pull/flash loader later). TableStore decodes + validates fail-closed.
+    // Load the flash-linked signed QRUL table: verify the real Go `sig`
+    // envelope (Ed25519ctx, purpose "qslims v1 rule table") against the pinned
+    // Ed25519 key, then decode + validate. Any failure resets (fail closed).
+    // Hybrid ML-DSA (flags & 0x01) pushes are rejected until an ML-DSA
+    // verifier is linked.
+    let verifier = RuleTableVerifier::new(pinned_key::PINNED_RULE_TABLE_ED25519);
     let mut table_source = EmbeddedTable;
-    let table_bytes = table_source.table_bytes();
+    let raw_len = table_source.table_bytes().len();
+    let signed_body = table_source.signed_table_body();
     let mut tables = TableStore::new();
-    if let Err(e) = tables.load_builtin(table_bytes) {
-        println!("qsl: bad QRUL table: {}", e);
+    if let Err(e) = tables.apply_signed(signed_body, &verifier) {
+        println!("qsl: bad signed QRUL table: {}", e);
         esp_hal::system::software_reset()
     }
     let table: &Table = match tables.table() {
@@ -114,9 +122,11 @@ fn main() -> ! {
         }
     };
     println!(
-        "qsl: QRUL v{} loaded, {} rules; pins LED={} HEATER={} BASE={} VALVE={} AGIT={} T={} PH={} DO={} OD={} P={} TACH={}",
+        "qsl: QRUL v{} loaded ({} rules, signed {} B / {} B table); pins LED={} HEATER={} BASE={} VALVE={} AGIT={} T={} PH={} DO={} OD={} P={} TACH={}",
         table.version(),
         table.len(),
+        signed_body.len(),
+        raw_len,
         PIN_LED,
         PIN_HEATER,
         PIN_BASE,

@@ -121,3 +121,25 @@ Workers post `hello`/`claim`, `interface` early, `progress`, `done`; run own-pac
 - **R2-6 h2 DONE:** proxy offers ALPN `qslims/1,h2,http/1.1`; stdlib `http.Server.Protocols{HTTP1,HTTP2}`; `TestHTTP2AndHTTP1`.
 - **R2-7 polish DONE:** Windows flock (`flock_windows.go`, cross-compiled), `AppendBatch` in ledger + tests, lite build audit, MOCKUPS refresh (lead refreshed after UI changes), dev leftovers reported (not deleted).
 - **R2-3 hw DONE:** esp32 real LEDC PWM actuators + ADC1 calibrated sensors + C6 PCNT tach (C3 cfg-gated None), SAFE_STATE all 0%; new `firmware/node` no_std crate (sealed UDP 512-B + replay window, BLAKE3 KDF, NodeLink heartbeat/chaff, wire frame, TableStore verify hook) + Go golden vectors; release ELFs C6 147348 B / C3 158164 B build clippy/fmt clean; zero unsafe; Wi-Fi/verify/espflash physical limits documented in firmware/README.md.
+
+
+---
+
+## Round 3 — finish remaining open items (2026-12-20 late)
+
+| Task | Worker | Owns | Goal |
+|---|---|---|---|
+| R3-1 | `worker-batch` | `go/internal/mock/sim.go`, `go/internal/ui/app.go`, new `go/internal/ui/batch*.go`/`*_test.go` | UI ledger action coalescing: add `Sim.AddEntries` using `Ledger.AppendBatch`; coalesce consecutive local UI notes (e.g. cmd+view/mode/theme bursts) into one Entry/event/ring mirror; preserve existing semantics/tests; add tests showing fewer/combined entries with all actions preserved. |
+| R3-2 | `worker-fidui` | `go/internal/ui/vault_ui.go`, new `go/internal/ui/vault_fido2*.go` (+ tests) | Wire FIDO2 into vault UI: `:slot add fido2 [label]`, `:unlock fido2`, FIDO2 slot display/add via vault AddFIDO2Slot/UnlockFIDO2, PIN prompt/hidden, friendly E rrUnsupported when built without fido2 tag; tests with fake hooks/cheap vault (default build must pass; also test -tags fido2 compile). |
+| R3-3 | `worker-fwverify` | `firmware/**` | Real no_std Ed25519 signature verification for signed QRUL rule tables in `firmware/node` (verify Go `sig` wire format purpose `qslims v1 rule table`; golden vectors from real Go `internal/sig`), wire `TableVerifier` into TableStore/esp32 boot/apply; keep ML-DSA hook documented; rebuild C6/C3 ELFs, clippy/fmt/tests green, zero unsafe, update README/dep notes. |
+| R3-4 | `worker-broadcast` | `go/internal/proxy/**`, `go/internal/server/**`, `go/cmd/qslims-server/**`, new `go/internal/feed/**` if useful | Spec "cipher version publicly broadcast": add built-in public HTTP(S) broadcast endpoints through proxy (e.g. `/qslims/checkpoint`, `/qslims/cipher/<seq>` serving server-signed canonical checkpoint JSON + server ledger cipher envelopes/stream, no plaintext), wire from `qslims-server run` (flag enable, default on with upstream path isolation), tests over HTTP/1.1 & h2 (and qslims/1 unaffected); keep existing tests green. |
+
+Rules: name worker, claim on bus, interface early, own dirs only, no docs/CHAT/AGENT_BUS edits by hand, no git add/commit/reset; lead integrates/tests/commits/logs via `scripts/ai_log`.
+
+
+### Round 3 completion (2026-12-21 ~00:19Z)
+
+- **R3-1 batch DONE:** `Sim.AddEntries` + `BeforeAppend`; UI buffer/coalesce local notes; tests.
+- **R3-2 fidui DONE:** FIDO2 vault UI commands/prompts/hints + build-tag preflight; tests default+tag.
+- **R3-3 fwverify DONE:** no_std Ed25519ctx verifier + Go golden vectors + esp32 pinned signed table; C6/C3 ELFs rebuilt; 19 node tests, 12 qrul; zero unsafe.
+- **R3-4 broadcast DONE:** `internal/feed` public checkpoint/cipher HTTP feed via proxy h1+h2, `/qslims` reserved, `-broadcast` default on, tests.

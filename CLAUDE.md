@@ -155,10 +155,26 @@ Round 2 (all 7 concurrent workers complete; see docs/AGENTS.md):
 - **polish**: Windows flock (`flock_windows.go`), `Ledger.AppendBatch` + tests, lite build
   audit (all cmds OK), MOCKUPS regenerated (13 screens, corrected F-key legend), dev
   leftovers reported (not deleted; `go/tmp` user data untouched).
-Still open: ESP Wi-Fi/PQ TLS remote link + signature verifier on device, physical flashing/
-bench calibration, FIDO2 vault UI wiring (internal/vault methods + CLI exist), UI action
-coalescing for byte-level ledger batching, dev leftovers cleanup (`go/tmp/*`), h2 upstream
-optional, admin deeper ops.
+Round 3 (4 workers, all complete):
+- **Ledger batching UI**: `Sim.AddEntries` uses `Ledger.AppendBatch` + `BeforeAppend` order
+  hook; UI buffers `m.leaf` local notes and flushes one coalesced `ui.local` entry per
+  Update/tick/quit/non-local append (all action lines kept; ring/event parity verified);
+  tests `TestUIBatchCoalesce`, `TestSimAddEntries`.
+- **FIDO2 vault UI**: `:slot add fido2 [label]` / `:unlock fido2` with hidden PIN prompt,
+  async vault `AddFIDO2Slot`/`UnlockFIDO2`, friendly stub hint without `-tags fido2`,
+  FIDO2 slots/hints in vault panel; tests default + fido2 tag.
+- **ESP signed tables**: `firmware/node/src/sig.rs` real no_std Ed25519ctx verify matching
+  Go `sig` wire (purpose `qslims v1 rule table`; ML-DSA flag fails closed), pinned-key
+  verifier wired into esp32 boot (`apply_signed`), Go golden vectors + signed default table;
+  C6 ELF 211 KB / C3 226 KB; 19 node tests + 12 qrul tests green; deps curve25519-dalek
+  4.1.3 + sha2 0.10.9.
+- **Public cipher broadcast**: new `internal/feed` HTTP handler (`/qslims/`, `/health`,
+  `/checkpoint`, `/cipher/<seq>` raw sealed ledger cipher bytes/no plaintext, safe CORS/
+  headers); proxy `Config.Broadcast` reserves `/qslims*` before upstream, HTTP/1.1+h2;
+  `qslims-server run -broadcast` default on; e2e tests h1/h2/upstream isolation.
+Still open: ESP Wi-Fi/UDP physical transport + bench calibration/flashing (hooks ready),
+ML-DSA-65 verifier on device (fail-closed hook), dev leftovers cleanup (`go/tmp/*`),
+optional deeper admin ops, physical FIDO2 make/derive touch test.
 
 Previous day-3 detail:
 Done:
